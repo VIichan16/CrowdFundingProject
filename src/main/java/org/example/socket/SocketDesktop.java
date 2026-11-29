@@ -45,7 +45,7 @@ public final class SocketDesktop extends JFrame {
     private final JButton submit = new JButton("실행");
     private final ArrayList<JComponent> fields = new ArrayList<>();
     private final DefaultTableModel catalogModel = new DefaultTableModel(
-            new String[]{"ID", "사진", "프로젝트", "카테고리", "상태"}, 0
+            new String[]{"ID", "사진", "프로젝트", "카테고리", "상태", "모집금액", "마감일", "좋아요 수"}, 0
     ) {
         @Override
         public boolean isCellEditable(int r, int c) {
@@ -61,7 +61,7 @@ public final class SocketDesktop extends JFrame {
     );
     private final JTextField keywordFilter = new JTextField();
     private final JComboBox<String> sortOption = new JComboBox<>(
-            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순"}
+            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순", "모집금액 높은순", "마감임박순", "좋아요 많은순"}
     );
 
     private final JCheckBox pending = new JCheckBox("승인 대기만");
@@ -219,6 +219,9 @@ public final class SocketDesktop extends JFrame {
             }
         }));
 
+        for (int c = 7; c >= 5; c--) catalog.removeColumn(catalog.getColumnModel().getColumn(c));
+        catalogSorter.setComparator(5, SocketDesktop::compareNumeric);
+        catalogSorter.setComparator(7, SocketDesktop::compareNumeric);
         catalog.setRowHeight(38);
         catalog.setShowVerticalLines(false);
         catalog.setIntercellSpacing(new Dimension(0, 1));
@@ -305,6 +308,19 @@ public final class SocketDesktop extends JFrame {
         }
     }
 
+    private static int compareNumeric(Object a, Object b) {
+        try { return new java.math.BigDecimal(String.valueOf(a).replaceAll("[,원%]", "").trim()).compareTo(new java.math.BigDecimal(String.valueOf(b).replaceAll("[,원%]", "").trim())); }
+        catch (NumberFormatException ex) { return String.valueOf(a).compareTo(String.valueOf(b)); }
+    }
+
+    private static boolean fundingOpen(String[] data) {
+        if (data.length < 8 || !"진행중".equals(data[7])) return false;
+        try {
+            java.time.LocalDate today = java.time.LocalDate.now();
+            return !today.isBefore(java.time.LocalDate.parse(data[5])) && !today.isAfter(java.time.LocalDate.parse(data[6]));
+        } catch (java.time.DateTimeException ex) { return false; }
+    }
+
     private void applyCatalogFilterAndSort() {
         String selectedCategory = String.valueOf(categoryFilter.getSelectedItem());
         String selectedStatus = String.valueOf(statusFilter.getSelectedItem());
@@ -334,9 +350,12 @@ public final class SocketDesktop extends JFrame {
         List<RowSorter.SortKey> keys = new ArrayList<>();
         switch (sortIdx) {
             case 1 -> keys.add(new RowSorter.SortKey(0, SortOrder.DESCENDING));
-            case 2 -> keys.add(new RowSorter.SortKey(1, SortOrder.ASCENDING));
+            case 2 -> keys.add(new RowSorter.SortKey(2, SortOrder.ASCENDING));
             case 3 -> keys.add(new RowSorter.SortKey(3, SortOrder.ASCENDING));
             case 4 -> keys.add(new RowSorter.SortKey(4, SortOrder.ASCENDING));
+            case 5 -> keys.add(new RowSorter.SortKey(5, SortOrder.DESCENDING));
+            case 6 -> keys.add(new RowSorter.SortKey(6, SortOrder.ASCENDING));
+            case 7 -> keys.add(new RowSorter.SortKey(7, SortOrder.DESCENDING));
             default -> keys.add(new RowSorter.SortKey(0, SortOrder.ASCENDING));
         }
         catalogSorter.setSortKeys(keys);
@@ -344,12 +363,13 @@ public final class SocketDesktop extends JFrame {
     }
 
     private void openAdminCenter() {
-        if (busy || !"ADMIN".equals(role)) return;
+        if (!"ADMIN".equals(role)) return;
+        if (busy) { status.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
         JDialog dialog = new JDialog(this, "관리자 센터", true);
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         JTabbedPane tabs = new JTabbedPane(JTabbedPane.LEFT);
         tabs.addTab("회원 관리", adminTable(dialog, 24, new String[]{"회원 번호","아이디","이름","전화번호","권한","상태"}));
-        tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유"}));
+        tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유","서포터 수"}));
         tabs.addTab("승인 관리", adminTable(dialog, 16, new String[]{"번호","프로젝트","카테고리","상태"}));
         dialog.setContentPane(tabs);
         dialog.setSize(1120, 650);
@@ -369,10 +389,15 @@ public final class SocketDesktop extends JFrame {
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
         table.setRowSorter(sorter);
+        sorter.setComparator(0, SocketDesktop::compareNumeric);
+        if (type == 14) for (int c : new int[]{4,5,6,9}) sorter.setComparator(c, SocketDesktop::compareNumeric);
         JTextField search = new JTextField();
         JLabel info = new JLabel("조회 버튼을 눌러주세요.");
         Runnable load = () -> {
-            if(busy || !"ADMIN".equals(role)) return;
+            if (!"ADMIN".equals(role) || !dialog.isDisplayable()) return;
+            info.setText("조회 대기 중...");
+            whenIdle(() -> {
+            if (!dialog.isDisplayable() || !panel.isShowing() || !"ADMIN".equals(role)) return;
             request(type,type==16?"pending":"",result -> {
                 if(!dialog.isDisplayable()) return;
                 if(result.code()!=Packet.SUCCESS){info.setText(result.body());return;}
@@ -386,6 +411,7 @@ public final class SocketDesktop extends JFrame {
                 }
                 info.setText("조회 결과: "+model.getRowCount()+"건");
             });
+            }, () -> info.setText("서버 처리 중입니다. 새로고침을 눌러주세요."));
         };
         JButton reload=new JButton("새로고침"); reload.addActionListener(e->load.run());
         JPanel top=new JPanel(new BorderLayout(8,8));
@@ -402,7 +428,8 @@ public final class SocketDesktop extends JFrame {
         for(String label:labels){
             JButton b=new JButton(label); actions.add(b);
             b.addActionListener(e->{
-                if(busy || !"ADMIN".equals(role))return;
+                if (!"ADMIN".equals(role)) return;
+                if (busy) { info.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
                 int view=table.getSelectedRow(); if(view<0){JOptionPane.showMessageDialog(dialog,"항목을 선택하세요.");return;}
                 int row=table.convertRowIndexToModel(view); String id=model.getValueAt(row,0).toString();
                 if(label.equals("후원 상세")){openAdminFundingDialog(id,dialog);return;}
@@ -1030,11 +1057,12 @@ public final class SocketDesktop extends JFrame {
         usagePanel.add(usageTop, BorderLayout.NORTH);
 
         DefaultTableModel usageModel = new DefaultTableModel(
-                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID"}, 0
+                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID", "REVIEW_ALLOWED"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable usageTable = myPageTable(usageModel);
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(7));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(6));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(5));
         int[] usageWidths = {105, 250, 190, 145, 150};
@@ -1084,7 +1112,7 @@ public final class SocketDesktop extends JFrame {
             if ("후원".equals(kind)) {
                 usageCancelAction.setText("후원 취소");
                 usageCancelAction.setEnabled(!fundingId.isBlank() && amountOrState.contains("후원완료"));
-                usageReviewAction.setEnabled(!projectId.isBlank());
+                usageReviewAction.setEnabled(!projectId.isBlank() && "1".equals(String.valueOf(usageModel.getValueAt(modelRow, 7))));
             } else if ("좋아요".equals(kind)) {
                 usageCancelAction.setText("좋아요 취소");
                 usageCancelAction.setEnabled(!projectId.isBlank());
@@ -1126,7 +1154,7 @@ public final class SocketDesktop extends JFrame {
                                 amt + (st.isEmpty() ? "" : " · " + st),
                                 date,
                                 projId,
-                                fundId
+                                fundId, cells.length > 8 ? cells[8] : "0"
                         });
                     }
                 }
@@ -1147,7 +1175,7 @@ public final class SocketDesktop extends JFrame {
                                     cells[3].isEmpty() ? "-" : cells[3] + "%",
                                     cells[4],
                                     cells[5],
-                                    ""
+                                    "", "0"
                             });
                         }
                     }
@@ -1225,7 +1253,11 @@ public final class SocketDesktop extends JFrame {
         JButton writeReview = new JButton("선택한 프로젝트 리뷰 작성");
         writeReview.setEnabled(false);
         historyTable.getSelectionModel().addListSelectionListener(e ->
-                writeReview.setEnabled(!e.getValueIsAdjusting() && historyTable.getSelectedRow() >= 0));
+                {
+                    int row = historyTable.getSelectedRow();
+                    int col = historyModel.findColumn("review_allowed");
+                    writeReview.setEnabled(!e.getValueIsAdjusting() && row >= 0 && col >= 0 && "1".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), col))));
+                });
         writeReview.addActionListener(e -> {
             int selectedViewRow = historyTable.getSelectedRow();
             if (selectedViewRow < 0) return;
@@ -1280,6 +1312,7 @@ public final class SocketDesktop extends JFrame {
                     }
                     historyModel.addRow(cells);
                 }
+                if (historyTable.getColumnModel().getColumnCount() == 9) historyTable.removeColumn(historyTable.getColumnModel().getColumn(8));
                 if (historyTable.getColumnModel().getColumnCount() == 8) {
                     historyTable.removeColumn(historyTable.getColumnModel().getColumn(7));
                     historyTable.removeColumn(historyTable.getColumnModel().getColumn(6));
@@ -1585,8 +1618,8 @@ public final class SocketDesktop extends JFrame {
         if (viewRow < 0) return;
         int modelRow = catalog.convertRowIndexToModel(viewRow);
         String title = String.valueOf(catalogModel.getValueAt(modelRow, 2));
-        String category = String.valueOf(catalogModel.getValueAt(modelRow, 2));
-        String state = String.valueOf(catalogModel.getValueAt(modelRow, 3));
+        String category = String.valueOf(catalogModel.getValueAt(modelRow, 3));
+        String state = String.valueOf(catalogModel.getValueAt(modelRow, 4));
         for (Component component : ((JPanel) form.getComponent(0)).getComponents()) {
             if (component instanceof JLabel label && "homeSelectedTitle".equals(label.getName())) label.setText(title);
             if (component instanceof JLabel label && "homeSelectedMeta".equals(label.getName())) label.setText(category + "  ·  " + state);
@@ -2032,7 +2065,7 @@ public final class SocketDesktop extends JFrame {
             for (int i = 1; i < lines.length; i++) {
                 String[] cells = lines[i].split("\t", -1);
                 if (cells.length >= 4) {
-                    catalogModel.addRow(new Object[]{cells[0], null, cells[1], cells[2], cells[3]});
+                    catalogModel.addRow(new Object[]{cells[0], null, unescapeCell(cells[1]), unescapeCell(cells[2]), cells[3], cells.length > 4 ? cells[4] : "0", cells.length > 5 ? cells[5] : "", cells.length > 6 ? cells[6] : "0"});
                 }
             }
 
@@ -2155,16 +2188,18 @@ public final class SocketDesktop extends JFrame {
             Color soft = new Color(247, 248, 249);
             Color accent = new Color(39, 112, 91);
 
-            JDialog dialog = new JDialog(this, "프로젝트 상세", false);
+            Window owner = failureOwner instanceof Window w ? w : this;
+            JDialog dialog = new JDialog(owner, "프로젝트 상세", Dialog.ModalityType.MODELESS);
             dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
             dialog.setSize(1120, 740);
             dialog.setMinimumSize(new Dimension(900, 620));
-            dialog.setLocationRelativeTo(this);
+            dialog.setLocationRelativeTo(owner);
 
             java.util.Set<String> backedRewardIds = new java.util.HashSet<>();
             java.util.Set<String> backedProjectIds = new java.util.HashSet<>();
             List<Runnable> refreshFundButtons = new ArrayList<>();
             final Runnable[] reloadDetailRef = new Runnable[1];
+            final String[][] currentProject = {data};
 
             final String[][] supporterProfile = {null};
             final boolean[] hasAddress = {false};
@@ -2515,7 +2550,7 @@ public final class SocketDesktop extends JFrame {
                         boolean alreadyBacked = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
 
                         JButton fundButton = new JButton(alreadyBacked ? "추가 후원하기" : "이 리워드 후원하기");
-                        fundButton.setEnabled("SUPPORTER".equals(role));
+                        fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
                         fundButton.setToolTipText(
                                 role.isEmpty() ? "후원하려면 먼저 로그인하세요."
                                         : !"SUPPORTER".equals(role) ? "후원자 계정으로만 후원할 수 있습니다."
@@ -2525,10 +2560,11 @@ public final class SocketDesktop extends JFrame {
                         refreshFundButtons.add(() -> {
                             boolean nowBacked = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
                             fundButton.setText(nowBacked ? "추가 후원하기" : "이 리워드 후원하기");
-                            fundButton.setEnabled("SUPPORTER".equals(role));
+                            fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
                         });
 
                         fundButton.addActionListener(ev -> {
+                            if (!fundingOpen(currentProject[0])) { fundButton.setEnabled(false); return; }
                             if (!"SUPPORTER".equals(role)) {
                                 JOptionPane.showMessageDialog(dialog,
                                         role.isEmpty() ? "리워드 후원은 로그인 후 이용할 수 있습니다." : "후원자 계정으로 로그인해야 합니다.",
@@ -2571,7 +2607,7 @@ public final class SocketDesktop extends JFrame {
 
                             fundButton.setEnabled(false);
                             request(4, id + "\t" + rewardId + "\t" + quantity, result -> {
-                                fundButton.setEnabled(true);
+                                fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
                                 if (result.code() == Packet.SUCCESS) {
                                     backedRewardIds.add(rewardId);
                                     backedProjectIds.add(id.trim());
@@ -2825,6 +2861,7 @@ public final class SocketDesktop extends JFrame {
                             } catch (NumberFormatException ignored) {}
                         }
 
+                        currentProject[0] = uData;
                         refreshFundButtons.clear();
                         rebuildRewardCards.accept(uBlocks.length == 2 ? uBlocks[1] : "");
                         loadImagesAndHistory.run();
@@ -3133,6 +3170,13 @@ public final class SocketDesktop extends JFrame {
                 JTable table = new JTable(model);
                 table.setRowHeight(25);
                 table.setAutoCreateRowSorter(true);
+                if (t == 14) {
+                    @SuppressWarnings("unchecked") TableRowSorter<DefaultTableModel> numericSorter = (TableRowSorter<DefaultTableModel>) table.getRowSorter();
+                    for (String key : new String[]{"project_id", "target_amount", "pledged_amount", "achievement_pct", "supporter_count", "funding_amount", "quantity"}) {
+                        int col = model.findColumn(key);
+                        if (col >= 0) numericSorter.setComparator(col, SocketDesktop::compareNumeric);
+                    }
+                }
                 table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
 
                 for (int j = 0; j < table.getColumnCount(); j++) {

@@ -86,6 +86,7 @@ final class Operations {
             try(var c=DBConnection.getConnection()){
                 String q="SELECT p.project_id,p.project_name,p.category,p.project_status FROM project p WHERE ";
                 if(pending)return rows(c,q+"p.project_status='대기' AND (SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1) IN ('신청','재신청') ORDER BY p.project_id DESC");
+                q=q.replace("p.project_status FROM", "p.project_status,p.target_amount,p.end_date,(SELECT COUNT(*) FROM project_like l WHERE l.project_id=p.project_id) AS like_count FROM");
                 return rows(c,q+"p.project_status IN ('진행중','성공','종료','실패') OR p.maker_id=? ORDER BY p.project_id DESC LIMIT 100",u==null?-1:u.getId());
             }
         }
@@ -139,7 +140,7 @@ final class Operations {
     // ▲▲▲ [④ 서포터·배송지 끝] ▲▲▲
     static String summary(Connection c,String where,Object... args)throws SQLException{
         String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료'),0)";
-        return rows(c,"SELECT p.project_id,p.project_name,p.project_status,u.name AS maker,p.target_amount,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS achievement_pct,(SELECT action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS approval,(SELECT reason FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS reason FROM project p JOIN users u ON u.id=p.maker_id"+where+" ORDER BY p.project_id DESC LIMIT 50",args);
+        return rows(c,"SELECT p.project_id,p.project_name,p.project_status,u.name AS maker,p.target_amount,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS achievement_pct,(SELECT action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS approval,(SELECT reason FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS reason,(SELECT COUNT(DISTINCT f.supporter_id) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료') AS supporter_count FROM project p JOIN users u ON u.id=p.maker_id"+where+" ORDER BY p.project_id DESC LIMIT 50",args);
     }
     static String registerRewardImages(Connection c,String[] f,LoginUser u)throws Exception{
         require(f.length>=7&&(f.length-2)%5==0,FORMAT_ERROR,
@@ -255,7 +256,7 @@ final class Operations {
                 require(update(c,"DELETE FROM funding WHERE funding_id=? AND supporter_id=? AND funding_status='후원완료'",fid,uid)==1,INVALID_STATE,"후원 취소 실패");
                 return "후원 취소 완료";
             }
-            case 10:{arity(f,0);return rows(c,"SELECT p.project_name AS 프로젝트명,r.reward_name AS 리워드명,f.quantity AS 후원수량,f.funding_amount AS 후원금액,f.funding_date AS 후원일시,f.funding_status AS 후원상태,p.project_id AS project_id,f.funding_id AS funding_id FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
+            case 10:{arity(f,0);return rows(c,"SELECT p.project_name AS 프로젝트명,r.reward_name AS 리워드명,f.quantity AS 후원수량,f.funding_amount AS 후원금액,f.funding_date AS 후원일시,f.funding_status AS 후원상태,p.project_id AS project_id,f.funding_id AS funding_id,CASE WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN 1 ELSE 0 END AS review_allowed FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
             case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
                 return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
                     // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.

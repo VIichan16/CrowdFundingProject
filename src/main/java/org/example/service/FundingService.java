@@ -76,6 +76,7 @@ public class FundingService {
                 FROM project
                 WHERE project_id = ?
                   AND project_status = '진행중'
+                  AND start_date <= CURRENT_DATE
                   AND end_date >= CURRENT_DATE
                 FOR UPDATE
                 """;
