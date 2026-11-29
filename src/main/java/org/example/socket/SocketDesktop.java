@@ -460,7 +460,6 @@ public final class SocketDesktop extends JFrame {
         if ("ADMIN".equals(role)) button("관리자 센터", this::openAdminCenter);
 
         if (!role.isEmpty()) {
-            // ▼▼▼ [메이커 로그아웃 버튼 부제 추가 시작] ▼▼▼
             String logoutSubtitle = "MAKER".equals(role) ? "메이커 계정" : null;
             button("로그아웃", logoutSubtitle, () -> {
                 if (busy) return;
@@ -471,7 +470,6 @@ public final class SocketDesktop extends JFrame {
                 page(0);
                 refresh();
             });
-            // ▲▲▲ [메이커 로그아웃 버튼 부제 추가 끝] ▲▲▲
         }
 
         nav.revalidate();
@@ -482,7 +480,6 @@ public final class SocketDesktop extends JFrame {
         button(title, null, action);
     }
 
-    // ▼▼▼ [메이커 로그아웃 버튼 부제 지원 button 오버로드 시작] ▼▼▼
     private void button(String title, String subtitle, Runnable action) {
         JButton b = new JButton();
         b.setMaximumSize(new Dimension(170, subtitle == null ? 42 : 52));
@@ -509,7 +506,6 @@ public final class SocketDesktop extends JFrame {
         });
         nav.add(b);
     }
-    // ▲▲▲ [메이커 로그아웃 버튼 부제 지원 button 오버로드 끝] ▲▲▲
 
     private void showLoginDialog() {
         if (busy) return;
@@ -651,6 +647,129 @@ public final class SocketDesktop extends JFrame {
 
     private record MyPageMenu(String title, JComponent view, Runnable onShow) {}
 
+    private static String formatAddressSummary(String[] profileData) {
+        if (profileData == null || profileData.length < 10) return "";
+        String r = profileData.length > 6 ? cleanCell(profileData[6]) : "";
+        String p = profileData.length > 7 ? cleanCell(profileData[7]) : "";
+        String z = profileData.length > 8 ? cleanCell(profileData[8]) : "";
+        String a1 = profileData.length > 9 ? cleanCell(profileData[9]) : "";
+        String a2 = profileData.length > 10 ? cleanCell(profileData[10]) : "";
+        if (r.isEmpty() && p.isEmpty() && z.isEmpty() && a1.isEmpty() && a2.isEmpty()) {
+            return "";
+        }
+        String detailPart = a2.isEmpty() ? "" : " " + a2;
+        return r + " · " + p + " · (" + z + ") " + a1 + detailPart;
+    }
+
+    private static String cleanCell(String v) {
+        if (v == null) return "";
+        String s = v.trim();
+        return "null".equalsIgnoreCase(s) ? "" : s;
+    }
+
+    private void openSupporterAddressDialog(Window owner, String[] profileData, Runnable onSaved) {
+        if (!"SUPPORTER".equals(role)) {
+            JOptionPane.showMessageDialog(owner, "서포터 계정에서만 주소지를 설정할 수 있습니다.");
+            return;
+        }
+
+        String[] baseProfile = profileData != null ? profileData : new String[]{"", "", name, "SUPPORTER", "", ""};
+        String currentName = baseProfile.length > 2 ? cleanCell(baseProfile[2]) : name;
+        String currentPhone = baseProfile.length > 4 ? cleanCell(baseProfile[4]) : "";
+        String currentBio = baseProfile.length > 5 ? cleanCell(baseProfile[5]) : "";
+
+        JDialog addrDialog = new JDialog(owner, "배송지 설정 및 수정", Dialog.ModalityType.APPLICATION_MODAL);
+        addrDialog.setSize(520, 360);
+        addrDialog.setLocationRelativeTo(owner);
+
+        JPanel root = new JPanel(new BorderLayout(12, 12));
+        root.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
+
+        JLabel header = new JLabel("서포터 배송지 설정");
+        header.setFont(header.getFont().deriveFont(Font.BOLD, 19f));
+        root.add(header, BorderLayout.NORTH);
+
+        JTextField recipientField = new JTextField(baseProfile.length > 6 ? cleanCell(baseProfile[6]) : currentName);
+        JTextField recipientPhoneField = new JTextField(baseProfile.length > 7 ? cleanCell(baseProfile[7]) : currentPhone);
+        JTextField postalCodeField = new JTextField(baseProfile.length > 8 ? cleanCell(baseProfile[8]) : "");
+        JTextField baseAddressField = new JTextField(baseProfile.length > 9 ? cleanCell(baseProfile[9]) : "");
+        JTextField detailAddressField = new JTextField(baseProfile.length > 10 ? cleanCell(baseProfile[10]) : "");
+
+        String[] labels = {"수령인", "수령인 연락처", "우편번호 (5자리)", "기본 주소", "상세 주소 (선택)"};
+        JTextField[] fieldsArr = {recipientField, recipientPhoneField, postalCodeField, baseAddressField, detailAddressField};
+
+        JPanel grid = new JPanel(new GridBagLayout());
+        GridBagConstraints gbc = new GridBagConstraints();
+        gbc.insets = new Insets(6, 6, 6, 6);
+        gbc.fill = GridBagConstraints.HORIZONTAL;
+
+        for (int i = 0; i < labels.length; i++) {
+            gbc.gridx = 0; gbc.gridy = i; gbc.weightx = 0;
+            JLabel l = new JLabel(labels[i]);
+            l.setPreferredSize(new Dimension(145, 28));
+            grid.add(l, gbc);
+
+            gbc.gridx = 1; gbc.gridy = i; gbc.weightx = 1;
+            fieldsArr[i].setPreferredSize(new Dimension(280, 32));
+            grid.add(fieldsArr[i], gbc);
+        }
+        root.add(grid, BorderLayout.CENTER);
+
+        JButton saveBtn = new JButton("저장");
+        JButton cancelBtn = new JButton("취소");
+        JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
+        btnPanel.add(cancelBtn);
+        btnPanel.add(saveBtn);
+        root.add(btnPanel, BorderLayout.SOUTH);
+
+        cancelBtn.addActionListener(e -> addrDialog.dispose());
+        saveBtn.addActionListener(e -> {
+            if (busy) {
+                JOptionPane.showMessageDialog(addrDialog, "다른 요청을 처리 중입니다. 잠시 후 다시 시도하세요.");
+                return;
+            }
+            String r = recipientField.getText().strip();
+            String p = recipientPhoneField.getText().strip();
+            String z = postalCodeField.getText().strip();
+            String a1 = baseAddressField.getText().strip();
+            String a2 = detailAddressField.getText().strip();
+
+            if (r.isEmpty() || p.isEmpty() || z.isEmpty() || a1.isEmpty()) {
+                JOptionPane.showMessageDialog(addrDialog, "수령인, 수령인 연락처, 우편번호, 기본 주소를 모두 입력하세요.");
+                return;
+            }
+            if (!z.matches("[0-9]{5}")) {
+                JOptionPane.showMessageDialog(addrDialog, "우편번호는 숫자 5자리로 입력하세요.");
+                return;
+            }
+
+            String[] payload = new String[]{
+                    currentName, currentPhone, currentBio, "", "", "", r, p, z, a1, a2
+            };
+            for (String v : payload) {
+                if (v.contains("\t") || v.contains("\n") || v.contains("\r")) {
+                    JOptionPane.showMessageDialog(addrDialog, "입력값에 탭이나 줄바꿈을 사용할 수 없습니다.");
+                    return;
+                }
+            }
+
+            saveBtn.setEnabled(false);
+            request(19, String.join("\t", payload), res -> {
+                saveBtn.setEnabled(true);
+                if (res.code() == Packet.SUCCESS) {
+                    JOptionPane.showMessageDialog(addrDialog, "주소지가 저장되었습니다.", "저장 완료", JOptionPane.INFORMATION_MESSAGE);
+                    addrDialog.dispose();
+                    if (onSaved != null) onSaved.run();
+                } else {
+                    JOptionPane.showMessageDialog(addrDialog, res.body(), "저장 실패", JOptionPane.WARNING_MESSAGE);
+                }
+            });
+        });
+
+        addrDialog.setContentPane(root);
+        addrDialog.setVisible(true);
+    }
+
     private void openMyPageDialog() {
         if (role.isEmpty()) {
             JOptionPane.showMessageDialog(this, "로그인 후 이용할 수 있습니다.", "마이페이지", JOptionPane.INFORMATION_MESSAGE);
@@ -659,8 +778,8 @@ public final class SocketDesktop extends JFrame {
 
         JDialog dialog = new JDialog(this, "마이페이지", Dialog.ModalityType.MODELESS);
         dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
-        dialog.setSize(980, 680);
-        dialog.setMinimumSize(new Dimension(820, 560));
+        dialog.setSize(1020, 700);
+        dialog.setMinimumSize(new Dimension(840, 580));
         dialog.setLocationRelativeTo(this);
 
         JPanel root = new JPanel(new BorderLayout(16, 16));
@@ -672,10 +791,15 @@ public final class SocketDesktop extends JFrame {
         headingBox.setLayout(new BoxLayout(headingBox, BoxLayout.Y_AXIS));
         JLabel title = new JLabel("마이페이지");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 26f));
-        JLabel subtitle = new JLabel(name + "님, 회원 정보를 확인하고 관리할 수 있습니다.");
+        JLabel subtitle = new JLabel(name + "님 (" + roleName(role) + "), 회원 정보를 확인하고 관리할 수 있습니다.");
         subtitle.setForeground(new Color(105, 105, 105));
+        JLabel headerIdBadge = new JLabel("아이디: 확인 중...");
+        headerIdBadge.setForeground(new Color(39, 112, 91));
+        headerIdBadge.setFont(headerIdBadge.getFont().deriveFont(Font.BOLD, 13f));
         headingBox.add(title);
-        headingBox.add(Box.createVerticalStrut(6));
+        headingBox.add(Box.createVerticalStrut(4));
+        headingBox.add(headerIdBadge);
+        headingBox.add(Box.createVerticalStrut(4));
         headingBox.add(subtitle);
         header.add(headingBox, BorderLayout.WEST);
         JButton exit = new JButton("나가기");
@@ -686,7 +810,6 @@ public final class SocketDesktop extends JFrame {
         CardLayout infoCards = new CardLayout();
         JPanel infoPanel = new JPanel(infoCards);
 
-        // [④ 서포터·배송지] 서포터는 기본 배송지 줄을 하나 더 보여 준다.
         boolean supporterPage = "SUPPORTER".equals(role);
         String[] infoLabels = supporterPage
                 ? new String[]{"아이디", "이름", "역할", "전화번호", "자기소개", "배송지"}
@@ -694,7 +817,7 @@ public final class SocketDesktop extends JFrame {
         JLabel[] infoValues = new JLabel[infoLabels.length];
         JPanel infoView = new JPanel(new BorderLayout(10, 10));
         infoView.setBorder(BorderFactory.createEmptyBorder(6, 12, 12, 12));
-        infoView.add(myPageSectionTitle("내 정보"), BorderLayout.NORTH);
+        infoView.add(myPageSectionTitle("내 정보 (개인정보)"), BorderLayout.NORTH);
         JPanel infoGrid = new JPanel(new GridBagLayout());
         GridBagConstraints ig = new GridBagConstraints();
         ig.insets = new Insets(8, 8, 8, 8);
@@ -708,7 +831,8 @@ public final class SocketDesktop extends JFrame {
             infoGrid.add(label, ig);
             ig.gridx = 1; ig.weightx = 1;
             infoValues[i] = new JLabel("-");
-            infoValues[i].setFont(infoValues[i].getFont().deriveFont(Font.PLAIN, 15f));
+            infoValues[i].setFont(infoValues[i].getFont().deriveFont(
+                    i == 0 ? Font.BOLD : Font.PLAIN, 15f));
             infoGrid.add(infoValues[i], ig);
         }
         ig.gridx = 0; ig.gridy = infoLabels.length; ig.gridwidth = 2; ig.weighty = 1;
@@ -738,7 +862,6 @@ public final class SocketDesktop extends JFrame {
         JPasswordField currentPw = new JPasswordField();
         JPasswordField newPw = new JPasswordField();
         JPasswordField confirmPw = new JPasswordField();
-        // [④ 서포터·배송지] 서포터만 배송지 입력칸 5개를 더 둔다. (모두 비우면 배송지를 바꾸지 않음)
         JTextField recipient = new JTextField();
         JTextField recipientPhone = new JTextField();
         JTextField postalCode = new JTextField();
@@ -795,16 +918,16 @@ public final class SocketDesktop extends JFrame {
                 for (int i = 0; i < data.length; i++) data[i] = unescapeCell(data[i]);
                 if (data[5].equals("null")) data[5] = "";
                 profile[0] = data;
+                headerIdBadge.setText("아이디: " + data[1]);
                 infoValues[0].setText(data[1]);
                 infoValues[1].setText(data[2]);
                 infoValues[2].setText(roleName(data[3]));
                 infoValues[3].setText(data[4]);
                 infoValues[4].setText(data[5].isEmpty() ? "-" : data[5]);
                 if (supporterPage) {
-                    // 응답 맨 뒤 5칸: 수령인, 수령인 연락처, 우편번호, 기본 주소, 상세 주소 (없으면 빈 칸)
-                    boolean hasAddress = data.length >= 11 && !data[6].isEmpty() && !data[6].equals("null");
-                    infoValues[5].setText(hasAddress
-                            ? data[6] + " · " + data[7] + " · (" + data[8] + ") " + data[9] + " " + data[10]
+                    String summary = formatAddressSummary(data);
+                    infoValues[5].setText(!summary.isEmpty()
+                            ? summary
                             : "미등록 (후원하려면 [개인 정보 수정]에서 등록하세요)");
                 }
                 infoStatus.setText(" ");
@@ -882,7 +1005,7 @@ public final class SocketDesktop extends JFrame {
                         case "ADMIN" -> "관리자 · " + name;
                         default -> name;
                     });
-                    subtitle.setText(name + "님, 회원 정보를 확인하고 관리할 수 있습니다.");
+                    subtitle.setText(name + "님 (" + roleName(role) + "), 회원 정보를 확인하고 관리할 수 있습니다.");
                     clearPasswords.run();
                     infoCards.show(infoPanel, "view");
                     JOptionPane.showMessageDialog(dialog, "개인정보가 수정되었습니다.", "저장 완료", JOptionPane.INFORMATION_MESSAGE);
@@ -892,6 +1015,204 @@ public final class SocketDesktop extends JFrame {
                 }
             });
         });
+
+        JPanel usagePanel = new JPanel(new BorderLayout(10, 10));
+        usagePanel.setBorder(BorderFactory.createEmptyBorder(6, 12, 12, 12));
+
+        JPanel usageTop = new JPanel(new BorderLayout(8, 0));
+        usageTop.add(myPageSectionTitle("이용내역"), BorderLayout.WEST);
+        JComboBox<String> usageFilter = new JComboBox<>(new String[]{"전체 이용내역", "후원 내역", "좋아요 내역"});
+        JButton usageRefresh = new JButton("새로고침");
+        JPanel usageFilterBox = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        usageFilterBox.add(usageFilter);
+        usageFilterBox.add(usageRefresh);
+        usageTop.add(usageFilterBox, BorderLayout.EAST);
+        usagePanel.add(usageTop, BorderLayout.NORTH);
+
+        DefaultTableModel usageModel = new DefaultTableModel(
+                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID"}, 0
+        ) {
+            @Override public boolean isCellEditable(int row, int column) { return false; }
+        };
+        JTable usageTable = myPageTable(usageModel);
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(6));
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(5));
+        int[] usageWidths = {105, 250, 190, 145, 150};
+        for (int i = 0; i < usageWidths.length; i++) {
+            usageTable.getColumnModel().getColumn(i).setPreferredWidth(usageWidths[i]);
+        }
+        TableRowSorter<DefaultTableModel> usageSorter = new TableRowSorter<>(usageModel);
+        usageTable.setRowSorter(usageSorter);
+
+        ActionListener applyUsageFilter = e -> {
+            String picked = String.valueOf(usageFilter.getSelectedItem());
+            if ("전체 이용내역".equals(picked)) {
+                usageSorter.setRowFilter(null);
+            } else if ("후원 내역".equals(picked)) {
+                usageSorter.setRowFilter(RowFilter.regexFilter("^후원$", 0));
+            } else {
+                usageSorter.setRowFilter(RowFilter.regexFilter("^좋아요$", 0));
+            }
+        };
+        usageFilter.addActionListener(applyUsageFilter);
+
+        usagePanel.add(new JScrollPane(usageTable), BorderLayout.CENTER);
+
+        JLabel usageStatus = new JLabel(" ");
+        JButton usageOpenProject = new JButton("프로젝트 상세");
+        JButton usageCancelAction = new JButton("선택 취소");
+        JButton usageReviewAction = new JButton("리뷰 작성");
+        usageOpenProject.setEnabled(false);
+        usageCancelAction.setEnabled(false);
+        usageReviewAction.setEnabled(false);
+
+        Runnable syncUsageButtons = () -> {
+            int viewRow = usageTable.getSelectedRow();
+            if (viewRow < 0) {
+                usageOpenProject.setEnabled(false);
+                usageCancelAction.setEnabled(false);
+                usageReviewAction.setEnabled(false);
+                return;
+            }
+            int modelRow = usageTable.convertRowIndexToModel(viewRow);
+            String kind = String.valueOf(usageModel.getValueAt(modelRow, 0));
+            String projectId = String.valueOf(usageModel.getValueAt(modelRow, 5));
+            String fundingId = String.valueOf(usageModel.getValueAt(modelRow, 6));
+            String amountOrState = String.valueOf(usageModel.getValueAt(modelRow, 3));
+
+            usageOpenProject.setEnabled(!projectId.isBlank());
+            if ("후원".equals(kind)) {
+                usageCancelAction.setText("후원 취소");
+                usageCancelAction.setEnabled(!fundingId.isBlank() && amountOrState.contains("후원완료"));
+                usageReviewAction.setEnabled(!projectId.isBlank());
+            } else if ("좋아요".equals(kind)) {
+                usageCancelAction.setText("좋아요 취소");
+                usageCancelAction.setEnabled(!projectId.isBlank());
+                usageReviewAction.setEnabled(false);
+            } else {
+                usageCancelAction.setEnabled(false);
+                usageReviewAction.setEnabled(false);
+            }
+        };
+        usageTable.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) syncUsageButtons.run();
+        });
+
+        Runnable loadUsage = () -> {
+            usageStatus.setText("이용내역을 불러오는 중입니다...");
+            usageModel.setRowCount(0);
+            syncUsageButtons.run();
+            whenIdle(() -> request(10, "", historyRes -> {
+                if (!dialog.isDisplayable()) return;
+                if (historyRes.code() == Packet.SUCCESS && historyRes.body() != null && !historyRes.body().isBlank()
+                        && !historyRes.body().startsWith("후원 내역은 후원자 계정")) {
+                    String[] rows = historyRes.body().split("\n", -1);
+                    for (int i = 1; i < rows.length; i++) {
+                        if (rows[i].isBlank()) continue;
+                        String[] cells = rows[i].split("\t", -1);
+                        for (int c = 0; c < cells.length; c++) cells[c] = unescapeCell(cells[c]);
+                        String projName = cells.length > 0 ? cells[0] : "-";
+                        String rewardName = cells.length > 1 ? cells[1] : "-";
+                        String qty = cells.length > 2 ? cells[2] + "개" : "";
+                        String amt = cells.length > 3 ? formatMoney(cells[3]) + "원" : "";
+                        String date = cells.length > 4 ? cells[4] : "";
+                        String st = cells.length > 5 ? cells[5] : "";
+                        String projId = cells.length > 6 ? cells[6] : "";
+                        String fundId = cells.length > 7 ? cells[7] : "";
+                        usageModel.addRow(new Object[]{
+                                "후원",
+                                projName,
+                                rewardName + (qty.isEmpty() ? "" : " (" + qty + ")"),
+                                amt + (st.isEmpty() ? "" : " · " + st),
+                                date,
+                                projId,
+                                fundId
+                        });
+                    }
+                }
+
+                request(20, "", likeRes -> {
+                    if (!dialog.isDisplayable()) return;
+                    if (likeRes.code() == Packet.SUCCESS && likeRes.body() != null && !likeRes.body().isBlank()) {
+                        String[] rows = likeRes.body().split("\n", -1);
+                        for (int i = 1; i < rows.length; i++) {
+                            if (rows[i].isBlank()) continue;
+                            String[] cells = rows[i].split("\t", -1);
+                            if (cells.length < 6) continue;
+                            for (int c = 0; c < cells.length; c++) cells[c] = unescapeCell(cells[c]);
+                            usageModel.addRow(new Object[]{
+                                    "좋아요",
+                                    cells[0],
+                                    cells[1] + " · " + cells[2],
+                                    cells[3].isEmpty() ? "-" : cells[3] + "%",
+                                    cells[4],
+                                    cells[5],
+                                    ""
+                            });
+                        }
+                    }
+                    applyUsageFilter.actionPerformed(null);
+                    syncUsageButtons.run();
+                    usageStatus.setText("총 " + usageTable.getRowCount() + "건의 이용내역");
+                });
+            }), () -> usageStatus.setText("다른 요청을 처리 중입니다. 잠시 후 다시 시도하세요."));
+        };
+
+        usageRefresh.addActionListener(e -> loadUsage.run());
+        usageOpenProject.addActionListener(e -> {
+            int viewRow = usageTable.getSelectedRow();
+            if (viewRow < 0) return;
+            int modelRow = usageTable.convertRowIndexToModel(viewRow);
+            String projId = String.valueOf(usageModel.getValueAt(modelRow, 5));
+            String projTitle = String.valueOf(usageModel.getValueAt(modelRow, 1));
+            if (!projId.isBlank()) openProject(projId, projTitle, dialog);
+        });
+        usageReviewAction.addActionListener(e -> {
+            int viewRow = usageTable.getSelectedRow();
+            if (viewRow < 0) return;
+            int modelRow = usageTable.convertRowIndexToModel(viewRow);
+            String projId = String.valueOf(usageModel.getValueAt(modelRow, 5));
+            if (!projId.isBlank()) openReviewDialog(dialog, projId);
+        });
+        usageCancelAction.addActionListener(e -> {
+            if (busy) {
+                JOptionPane.showMessageDialog(dialog, "다른 요청 처리 중입니다. 잠시 후 다시 시도하세요.");
+                return;
+            }
+            int viewRow = usageTable.getSelectedRow();
+            if (viewRow < 0) return;
+            int modelRow = usageTable.convertRowIndexToModel(viewRow);
+            String kind = String.valueOf(usageModel.getValueAt(modelRow, 0));
+            String projTitle = String.valueOf(usageModel.getValueAt(modelRow, 1));
+            String projId = String.valueOf(usageModel.getValueAt(modelRow, 5));
+            String fundId = String.valueOf(usageModel.getValueAt(modelRow, 6));
+
+            if ("후원".equals(kind) && !fundId.isBlank()) {
+                if (JOptionPane.showConfirmDialog(dialog, "「" + projTitle + "」 후원을 취소하시겠습니까?", "후원 취소",
+                        JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+                request(22, fundId, res -> {
+                    JOptionPane.showMessageDialog(dialog, res.body(), "후원 취소",
+                            res.code() == Packet.SUCCESS ? JOptionPane.INFORMATION_MESSAGE : JOptionPane.WARNING_MESSAGE);
+                    if (dialog.isDisplayable()) loadUsage.run();
+                });
+            } else if ("좋아요".equals(kind) && !projId.isBlank()) {
+                if (JOptionPane.showConfirmDialog(dialog, "「" + projTitle + "」 좋아요를 취소할까요?", "좋아요 취소",
+                        JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+                request(21, projId, res -> {
+                    if (res.code() == Packet.SUCCESS) loadUsage.run();
+                    else JOptionPane.showMessageDialog(dialog, res.body(), "좋아요 취소", JOptionPane.INFORMATION_MESSAGE);
+                });
+            }
+        });
+
+        JPanel usageActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        usageActions.add(usageOpenProject);
+        usageActions.add(usageCancelAction);
+        usageActions.add(usageReviewAction);
+        JPanel usageBottom = new JPanel(new BorderLayout(8, 8));
+        usageBottom.add(usageStatus, BorderLayout.CENTER);
+        usageBottom.add(usageActions, BorderLayout.EAST);
+        usagePanel.add(usageBottom, BorderLayout.SOUTH);
 
         JPanel historyPanel = new JPanel(new BorderLayout(10, 10));
         historyPanel.setBorder(BorderFactory.createEmptyBorder(6, 12, 12, 12));
@@ -1076,6 +1397,7 @@ public final class SocketDesktop extends JFrame {
         List<MyPageMenu> menus = new ArrayList<>();
         menus.add(new MyPageMenu("내 정보", infoPanel, () -> { infoCards.show(infoPanel, "view"); clearPasswords.run(); loadInfo.run(); }));
         if (role.equals("SUPPORTER")) {
+            menus.add(new MyPageMenu("이용내역", usagePanel, loadUsage));
             menus.add(new MyPageMenu("내 후원 내역", historyPanel, loadHistory));
             menus.add(new MyPageMenu("좋아요한 프로젝트", likePanel, loadLikes));
         }
@@ -1250,7 +1572,6 @@ public final class SocketDesktop extends JFrame {
         body.setRows(1);
         body.setFocusable(false);
         body.setOpaque(false);
-        body.setFocusable(false);
         body.setForeground(new Color(100, 110, 120));
         body.setFont(body.getFont().deriveFont(12f));
         card.add(heading, BorderLayout.NORTH);
@@ -1526,7 +1847,6 @@ public final class SocketDesktop extends JFrame {
             }
         }
 
-        // ▼▼▼ [프로젝트 시작일·종료일 유효성 검증 시작] ▼▼▼
         if (t == 2 || t == 7) {
             int dateOffset = (t == 7) ? 5 : 4;
             try {
@@ -1551,7 +1871,6 @@ public final class SocketDesktop extends JFrame {
                 return;
             }
         }
-        // ▲▲▲ [프로젝트 시작일·종료일 유효성 검증 끝] ▲▲▲
 
         if (t == 2) {
             if (projectImage == null) {
@@ -1842,12 +2161,13 @@ public final class SocketDesktop extends JFrame {
             dialog.setMinimumSize(new Dimension(900, 620));
             dialog.setLocationRelativeTo(this);
 
-            // ▼▼▼ [리워드 추가 후원 기능 수정 시작 - 기존 후원 이력 및 제자리 갱신용 참조 준비] ▼▼▼
             java.util.Set<String> backedRewardIds = new java.util.HashSet<>();
             java.util.Set<String> backedProjectIds = new java.util.HashSet<>();
             List<Runnable> refreshFundButtons = new ArrayList<>();
             final Runnable[] reloadDetailRef = new Runnable[1];
-            // ▲▲▲ [리워드 추가 후원 기능 수정 끝 - 기존 후원 이력 및 제자리 갱신용 참조 준비] ▲▲▲
+
+            final String[][] supporterProfile = {null};
+            final boolean[] hasAddress = {false};
 
             JPanel root = new JPanel(new BorderLayout(28, 0));
             root.setBackground(Color.WHITE);
@@ -1898,7 +2218,6 @@ public final class SocketDesktop extends JFrame {
             likeButton.setText(liked[0] ? "♥ 좋아요 취소" : "♡ 좋아요");
             likeButton.setEnabled(supporter && likeStateAvailable);
 
-            // ▼▼▼ [평균 별점·리뷰 목록·좋아요 수 시작 - 좋아요 수/평균 별점 표시] ▼▼▼
             final int[] likeCount = {0};
             if (data.length > 11) {
                 try { likeCount[0] = Integer.parseInt(data[11].trim()); } catch (NumberFormatException ignored) {}
@@ -1911,7 +2230,7 @@ public final class SocketDesktop extends JFrame {
             JLabel ratingLabel = new JLabel("★ 리뷰 불러오는 중");
             ratingLabel.setForeground(new Color(232, 160, 0));
             ratingLabel.setFont(ratingLabel.getFont().deriveFont(Font.BOLD, 15f));
-            // ▲▲▲ [평균 별점·리뷰 목록·좋아요 수 끝 - 좋아요 수/평균 별점 표시] ▲▲▲
+
             Socket detailSession = socket;
             likeButton.addActionListener(likeEvent -> {
                 likeButton.setEnabled(false);
@@ -1930,7 +2249,6 @@ public final class SocketDesktop extends JFrame {
                         if (result.code() == Packet.SUCCESS) {
                             liked[0] = !cancel;
                             likeButton.setText(liked[0] ? "♥ 좋아요 취소" : "♡ 좋아요");
-                            // 받은 좋아요 수를 화면에서 바로 +1 / -1
                             likeCount[0] = Math.max(0, likeCount[0] + (cancel ? -1 : 1));
                             likeCountLabel.setText("♥ " + likeCount[0] + "명");
                         } else {
@@ -1940,7 +2258,7 @@ public final class SocketDesktop extends JFrame {
                 });
                 timer.start();
             });
-            // 좋아요 버튼 · 받은 좋아요 수 · 평균 별점을 한 줄로 배치
+
             JPanel likeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
             likeRow.setBackground(Color.WHITE);
             likeRow.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1953,12 +2271,10 @@ public final class SocketDesktop extends JFrame {
             summary.add(likeRow);
             summary.add(Box.createVerticalStrut(16));
 
-            // ▼▼▼ [리워드 추가 후원 기능 수정 시작 - 모금/달성률/성공배지 제자리 갱신용 참조] ▼▼▼
             JLabel[] fundingAmountRef = new JLabel[1];
             JProgressBar[] progressRef = new JProgressBar[1];
             JLabel[] percentLabelRef = new JLabel[1];
             JLabel[] successBadgeRef = new JLabel[1];
-            // ▲▲▲ [리워드 추가 후원 기능 수정 끝 - 모금/달성률/성공배지 제자리 갱신용 참조] ▲▲▲
 
             if (data.length >= 8) {
                 JPanel tags = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
@@ -2034,12 +2350,10 @@ public final class SocketDesktop extends JFrame {
                 percentRow.add(Box.createHorizontalStrut(8));
                 percentRow.add(successBadge);
 
-                // ▼▼▼ [리워드 추가 후원 기능 수정 시작 - 참조 연결] ▼▼▼
                 fundingAmountRef[0] = fundingAmount;
                 progressRef[0] = progress;
                 percentLabelRef[0] = percentLabel;
                 successBadgeRef[0] = successBadge;
-                // ▲▲▲ [리워드 추가 후원 기능 수정 끝 - 참조 연결] ▲▲▲
 
                 fundingBox.add(percentRow);
                 fundingBox.add(Box.createVerticalStrut(6));
@@ -2059,6 +2373,47 @@ public final class SocketDesktop extends JFrame {
                 description.setAlignmentX(Component.LEFT_ALIGNMENT);
                 summary.add(description);
             }
+
+            JPanel shippingBanner = new JPanel(new BorderLayout(10, 0));
+            shippingBanner.setBackground(soft);
+            shippingBanner.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createLineBorder(line),
+                    BorderFactory.createEmptyBorder(10, 12, 10, 12)
+            ));
+            shippingBanner.setAlignmentX(Component.LEFT_ALIGNMENT);
+            shippingBanner.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+            shippingBanner.setVisible(supporter);
+
+            JLabel shippingLabel = new JLabel(supporter ? "현재 주소지: 불러오는 중..." : "");
+            shippingLabel.setForeground(ink);
+            shippingLabel.setFont(shippingLabel.getFont().deriveFont(13f));
+
+            JButton editAddressBtn = new JButton("주소지 설정/수정");
+            shippingBanner.add(shippingLabel, BorderLayout.CENTER);
+            shippingBanner.add(editAddressBtn, BorderLayout.EAST);
+
+            Runnable refreshSupporterProfile = () -> {
+                if (!supporter || !dialog.isDisplayable()) return;
+                whenIdle(() -> request(15, "", profRes -> {
+                    if (!dialog.isDisplayable()) return;
+                    if (profRes.code() == Packet.SUCCESS) {
+                        String[] lines = profRes.body().split("\n", -1);
+                        if (lines.length >= 2) {
+                            String[] prof = lines[1].split("\t", -1);
+                            for (int i = 0; i < prof.length; i++) prof[i] = unescapeCell(prof[i]);
+                            supporterProfile[0] = prof;
+                            String addrSummary = formatAddressSummary(prof);
+                            hasAddress[0] = !addrSummary.isEmpty();
+                            shippingLabel.setText(hasAddress[0]
+                                    ? "현재 주소지: " + addrSummary
+                                    : "현재 주소지: 미등록 (후원 전 주소지를 설정하세요)");
+                            shippingLabel.setForeground(hasAddress[0] ? ink : new Color(185, 74, 28));
+                        }
+                    }
+                }), () -> {});
+            };
+
+            editAddressBtn.addActionListener(e -> openSupporterAddressDialog(dialog, supporterProfile[0], refreshSupporterProfile));
 
             JPanel rewards = new JPanel();
             rewards.setBackground(Color.WHITE);
@@ -2087,9 +2442,12 @@ public final class SocketDesktop extends JFrame {
             rewardCount.setFont(rewardCount.getFont().deriveFont(12f));
             rewardHeader.add(rewardCount, BorderLayout.EAST);
             rewards.add(rewardHeader);
-            rewards.add(Box.createVerticalStrut(12));
+            rewards.add(Box.createVerticalStrut(10));
+            if (supporter) {
+                rewards.add(shippingBanner);
+                rewards.add(Box.createVerticalStrut(12));
+            }
 
-            // ▼▼▼ [리워드 추가 후원 기능 수정 시작 - 리워드 카드 생성 및 추가 후원 처리] ▼▼▼
             java.util.function.Consumer<String> rebuildRewardCards = rewardBlockText -> {
                 rewards.removeAll();
                 rewardIds.clear();
@@ -2105,7 +2463,11 @@ public final class SocketDesktop extends JFrame {
 
                 rewardCount.setText(rewardIds.size() + "개");
                 rewards.add(rewardHeader);
-                rewards.add(Box.createVerticalStrut(12));
+                rewards.add(Box.createVerticalStrut(10));
+                if (supporter) {
+                    rewards.add(shippingBanner);
+                    rewards.add(Box.createVerticalStrut(12));
+                }
 
                 if (rewardBlockText != null && !rewardBlockText.isBlank()) {
                     String[] lines = rewardBlockText.split("\n");
@@ -2174,10 +2536,22 @@ public final class SocketDesktop extends JFrame {
                                 return;
                             }
 
+                            if (!hasAddress[0]) {
+                                int choice = JOptionPane.showConfirmDialog(dialog,
+                                        "등록된 배송지가 없습니다. 지금 주소지를 설정하시겠습니까?",
+                                        "주소지 설정 필요", JOptionPane.YES_NO_OPTION);
+                                if (choice == JOptionPane.YES_OPTION) {
+                                    openSupporterAddressDialog(dialog, supporterProfile[0], refreshSupporterProfile);
+                                }
+                                if (!hasAddress[0]) return;
+                            }
+
+                            String currentAddrText = formatAddressSummary(supporterProfile[0]);
                             boolean isAdditional = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
-                            String prompt = isAdditional
+                            String prompt = (currentAddrText.isEmpty() ? "" : "배송지: " + currentAddrText + "\n\n")
+                                    + (isAdditional
                                     ? "이미 후원하신 리워드입니다. 추가로 후원할 수량을 입력하세요."
-                                    : "후원 수량을 입력하세요.";
+                                    : "후원 수량을 입력하세요.");
 
                             String quantityText = JOptionPane.showInputDialog(dialog, prompt, "1");
                             if (quantityText == null) return;
@@ -2242,9 +2616,7 @@ public final class SocketDesktop extends JFrame {
             };
 
             rebuildRewardCards.accept(blocks.length == 2 ? blocks[1] : "");
-            // ▲▲▲ [리워드 추가 후원 기능 수정 끝 - 리워드 카드 생성 및 추가 후원 처리] ▲▲▲
 
-            // ▼▼▼ [평균 별점·리뷰 목록·좋아요 수 시작 - 리뷰 목록 영역] ▼▼▼
             JPanel reviews = new JPanel();
             reviews.setBackground(Color.WHITE);
             reviews.setLayout(new BoxLayout(reviews, BoxLayout.Y_AXIS));
@@ -2268,7 +2640,6 @@ public final class SocketDesktop extends JFrame {
                     ratingLabel.setText("★ 리뷰 정보 없음");
                     reviews.add(reviewMessage(res == null ? "리뷰를 불러오지 못했습니다." : res.body(), muted));
                 } else {
-                    // 블록1: avg_rating, review_count / 블록2: 작성자, 별점, 내용, 작성일
                     String[] rBlocks = res.body().split("\n\n", 2);
                     String[] head = rBlocks[0].split("\n", 2);
                     String[] stat = head.length == 2 ? head[1].split("\t", -1) : new String[0];
@@ -2307,7 +2678,6 @@ public final class SocketDesktop extends JFrame {
             showReviews.accept(new Packet(23, Packet.SUCCESS, "avg_rating\treview_count\n\t0"));
             ratingLabel.setText("★ 리뷰 불러오는 중");
 
-            // 리워드 카드 아래에 리뷰 목록을 같은 스크롤 안에 둔다.
             rewards.setAlignmentX(Component.LEFT_ALIGNMENT);
             JPanel rewardAndReviews = new JPanel();
             rewardAndReviews.setBackground(Color.WHITE);
@@ -2315,7 +2685,6 @@ public final class SocketDesktop extends JFrame {
             rewardAndReviews.add(rewards);
             rewardAndReviews.add(Box.createVerticalStrut(22));
             rewardAndReviews.add(reviews);
-            // ▲▲▲ [평균 별점·리뷰 목록·좋아요 수 끝 - 리뷰 목록 영역] ▲▲▲
 
             JScrollPane rewardScroll = new JScrollPane(rewardAndReviews);
             rewardScroll.setBorder(BorderFactory.createEmptyBorder());
@@ -2348,9 +2717,10 @@ public final class SocketDesktop extends JFrame {
             dialog.setContentPane(root);
             dialog.setVisible(true);
 
-            // ▼▼▼ [리워드 추가 후원 기능 수정 시작 - 이미지/후원내역 조회 및 제자리 갱신] ▼▼▼
             Runnable loadImagesAndHistory = () -> {
                 if ("SUPPORTER".equals(role)) {
+                    refreshSupporterProfile.run();
+
                     Timer historyTimer = new Timer(100, null);
                     historyTimer.addActionListener(event -> {
                         if (!dialog.isDisplayable() || socket != detailSession || !"SUPPORTER".equals(role)) {
@@ -2384,7 +2754,6 @@ public final class SocketDesktop extends JFrame {
                     historyTimer.start();
                 }
 
-                // 평균 별점·리뷰 목록(TYPE 23)을 먼저 받고, 이어서 대표 이미지(TYPE 18)를 받는다.
                 request(23, id, reviewRes -> {
                     if (!dialog.isDisplayable()) return;
                     showReviews.accept(reviewRes);
@@ -2466,11 +2835,9 @@ public final class SocketDesktop extends JFrame {
             };
 
             loadImagesAndHistory.run();
-            // ▲▲▲ [리워드 추가 후원 기능 수정 끝 - 이미지/후원내역 조회 및 제자리 갱신] ▲▲▲
         });
     }
 
-    // ▼▼▼ [평균 별점·리뷰 목록·좋아요 수 시작 - 리뷰 표시 도우미] ▼▼▼
     private String stars(double rating) {
         int full = (int) Math.round(Math.max(0, Math.min(5, rating)));
         return "★".repeat(full) + "☆".repeat(5 - full);
@@ -2513,7 +2880,6 @@ public final class SocketDesktop extends JFrame {
         label.setBorder(BorderFactory.createEmptyBorder(4, 2, 4, 2));
         return label;
     }
-    // ▲▲▲ [평균 별점·리뷰 목록·좋아요 수 끝 - 리뷰 표시 도우미] ▲▲▲
 
     private JPanel infoChip(String value, Color background, Color foreground) {
         JPanel chip = new JPanel(new FlowLayout(FlowLayout.LEFT, 9, 5));
@@ -2695,7 +3061,6 @@ public final class SocketDesktop extends JFrame {
                 java.util.Map.entry("remaining_quantity", "남은 수량"), java.util.Map.entry("pledged_quantity", "후원 수량"),
                 java.util.Map.entry("quantity", "수량"), java.util.Map.entry("funding_amount", "후원 금액"),
                 java.util.Map.entry("funding_status", "후원 상태"),
-                // [④ 서포터·배송지] TYPE 12 후원 내역에 붙은 열
                 java.util.Map.entry("supporter_name", "서포터"), java.util.Map.entry("recipient_name", "수령인"),
                 java.util.Map.entry("recipient_phone", "수령인 연락처"), java.util.Map.entry("shipping_address", "배송지"));
         String[] titles = {"프로젝트 요약", "리워드별 현황", "최근 후원 내역 (최대 50건)"};
