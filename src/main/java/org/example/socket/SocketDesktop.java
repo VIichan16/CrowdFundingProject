@@ -2790,31 +2790,39 @@ public final class SocketDesktop extends JFrame {
                     historyTimer.start();
                 }
 
-                request(23, id, reviewRes -> {
-                    if (!dialog.isDisplayable()) return;
-                    showReviews.accept(reviewRes);
+                whenIdle(() -> {
+                    if (!dialog.isDisplayable() || socket != detailSession) return;
 
-                    request(18, id, res -> {
+                    request(23, id, reviewRes -> {
                         if (!dialog.isDisplayable()) return;
+                        showReviews.accept(reviewRes);
 
-                        if (res.code() != Packet.SUCCESS) {
-                            hero.setText("대표 이미지를 불러오지 못했습니다.");
-                        } else {
-                            try {
-                                ImageIcon icon = new ImageIcon(java.util.Base64.getDecoder().decode(res.body()));
-                                if (icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
-                                    hero.setText("");
-                                    hero.setIcon(scaled(icon, 440, 440));
-                                } else {
-                                    hero.setText("대표 이미지가 없습니다.");
+                        request(18, id, res -> {
+                            if (!dialog.isDisplayable()) return;
+
+                            if (res.code() != Packet.SUCCESS) {
+                                hero.setText("대표 이미지를 불러오지 못했습니다.");
+                            } else {
+                                try {
+                                    ImageIcon icon = new ImageIcon(java.util.Base64.getDecoder().decode(res.body()));
+                                    if (icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
+                                        hero.setText("");
+                                        hero.setIcon(scaled(icon, 440, 440));
+                                    } else {
+                                        hero.setText("대표 이미지가 없습니다.");
+                                    }
+                                } catch (IllegalArgumentException ex) {
+                                    hero.setText("대표 이미지 데이터 오류");
                                 }
-                            } catch (IllegalArgumentException ex) {
-                                hero.setText("대표 이미지 데이터 오류");
                             }
-                        }
 
-                        loadRewardImages(dialog, id, rewardIds, rewardPhotos, 0);
+                            loadRewardImages(dialog, id, rewardIds, rewardPhotos, 0);
+                        });
                     });
+                }, () -> {
+                    if (!dialog.isDisplayable() || socket != detailSession) return;
+                    ratingLabel.setText("★ 리뷰 조회 실패");
+                    hero.setText("대표 이미지 조회 실패");
                 });
             };
 
