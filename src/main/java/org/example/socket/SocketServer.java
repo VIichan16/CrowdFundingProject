@@ -24,8 +24,15 @@ public final class SocketServer {
                 if(p==null)return;
                 int code=SUCCESS; String body;
                 try{
-                    if(p.code()!=REQUEST||p.type()<1||p.type()>23)throw new Operations.Failure(FORMAT_ERROR,"TYPE 또는 CODE 오류");
+                    if(p.code()!=REQUEST||p.type()<1||p.type()>25)throw new Operations.Failure(FORMAT_ERROR,"TYPE 또는 CODE 오류");
                     String[] fields=p.body().isEmpty()?new String[0]:p.body().split("\t",-1);
+                    if(user!=null && p.type()!=1){
+                        try(var c=org.example.persistence.DBConnection.getConnection()){
+                            if(!Operations.exists(c,"SELECT 1 FROM users WHERE id=? AND status='ACTIVE' AND role=?",user.getId(),user.getRole())){
+                                user=null; throw new Operations.Failure(PERMISSION_DENIED,"이용이 제한된 계정입니다.");
+                            }
+                        }
+                    }
                     if(p.type()==1){user=null; Operations.arity(fields,2);Operations.text(fields[0]);Operations.text(fields[1]);
                         user=AuthService.login(fields[0],fields[1]);
                         if(user==null)throw new Operations.Failure(PERMISSION_DENIED,"로그인 실패");

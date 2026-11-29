@@ -103,7 +103,7 @@ final class Operations {
         if(u==null && t!=17 && t!=18 && t!=23)require(false,PERMISSION_DENIED,"로그인이 필요합니다.");
         if(t==2||t==7||t==8||t==9||t==12)require("MAKER".equals(u.getRole()),PERMISSION_DENIED,"메이커 전용입니다.");
         if(t==4||t==5||t==6||t==10||t==20||t==21||t==22)require("SUPPORTER".equals(u.getRole()),PERMISSION_DENIED,"후원자 전용입니다.");
-        if(t==13||t==14) require("ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
+        if(t==13||t==14||t==24||t==25) require("ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
         closeExpiredProjects(); // 로그인·권한 확인을 통과한 요청은 처리 전에 만료 프로젝트를 먼저 정리한다.
         try(var c=DBConnection.getConnection()){
             if(t==4){arity(f,3);int id=positive(f[0]),rid=positive(f[1]),qty=positive(f[2]);project(c,id,u,false,false);
@@ -170,6 +170,19 @@ final class Operations {
     static String execute(Connection c,int t,String[] f,LoginUser u)throws Exception{
         long uid=u==null?-1:u.getId();
         switch(t){
+            case 24: {
+                arity(f,0);
+                return rows(c,"SELECT id,login_id,name,phone_number,role,status FROM users ORDER BY id DESC");
+            }
+            case 25: {
+                arity(f,2); int id=positive(f[0]); String state=f[1];
+                require(java.util.Set.of("ACTIVE","SUSPENDED","WITHDRAWN").contains(state),INVALID_INPUT,"잘못된 상태입니다.");
+                require(id!=uid,PERMISSION_DENIED,"자신의 계정은 변경할 수 없습니다.");
+                int changed=update(c,"UPDATE users SET status=? WHERE id=? AND role<>'ADMIN' AND status<>'WITHDRAWN' AND status<>?",state,id,state);
+                require(changed==1,INVALID_STATE,"변경할 수 없는 회원입니다.");
+                return "회원 상태 변경 완료";
+            }
+
             case 2:{require(f.length==6||f.length==7,FORMAT_ERROR,"필드 개수 오류");var a=projectFields(f,0);
                 if(f.length==6) update(c,"INSERT INTO project (project_name,category,description,target_amount,start_date,end_date,maker_id,project_status) VALUES (?,?,?,?,?,?,?,'대기')",a[0],a[1],a[2],a[3],a[4],a[5],uid);
                 else {
