@@ -114,6 +114,29 @@ final class Operations {
             try{String result=execute(c,t,f,u);c.commit();return result;}catch(Exception e){try{c.rollback();}catch(SQLException r){e.addSuppressed(r);}throw e;}
         }
     }
+    // ▼▼▼ [④ 서포터·배송지] 기본 배송지 저장 (TYPE 19, 서포터) ▼▼▼
+    // f[6..10] = 수령인, 수령인 연락처, 우편번호, 기본 주소, 상세 주소. 다섯 칸이 모두 비면 배송지를 바꾸지 않는다.
+    static void saveDefaultAddress(Connection c,long uid,String[] f)throws Failure,SQLException{
+        String recipient=f[6].trim(),rPhone=f[7].trim(),postal=f[8].trim(),base=f[9].trim(),detail=f[10].trim();
+        if((recipient+rPhone+postal+base+detail).isEmpty())return;
+        require(!recipient.isEmpty()&&!rPhone.isEmpty()&&!postal.isEmpty()&&!base.isEmpty(),INVALID_INPUT,"배송지는 수령인, 수령인 연락처, 우편번호, 기본 주소를 모두 입력하세요. (상세 주소는 선택)");
+        require(recipient.length()<=50,INVALID_INPUT,"수령인은 50자 이하로 입력하세요.");
+        String digits=rPhone.replaceAll("[- ]","");
+        require(digits.matches("[0-9]{10,11}"),INVALID_INPUT,"수령인 연락처는 숫자 10~11자리로 입력하세요.");
+        rPhone=digits.length()==11?digits.substring(0,3)+"-"+digits.substring(3,7)+"-"+digits.substring(7):digits.substring(0,3)+"-"+digits.substring(3,6)+"-"+digits.substring(6);
+        require(postal.matches("[0-9]{5}"),INVALID_INPUT,"우편번호는 숫자 5자리로 입력하세요.");
+        require(base.length()<=255&&detail.length()<=255,INVALID_INPUT,"주소는 255자 이하로 입력하세요.");
+        // 같은 회원의 동시 저장으로 기본 배송지가 두 개 생기지 않도록 회원 행을 먼저 잠근다.
+        require(exists(c,"SELECT 1 FROM users WHERE id=? FOR UPDATE",uid),NOT_FOUND,"회원정보를 찾을 수 없습니다.");
+        // 잠금 읽기(FOR UPDATE)로 조회해야 트랜잭션 시작 때의 스냅샷이 아니라 방금 커밋된 배송지까지 보인다.
+        Integer addressId=null;
+        try(var p=stmt(c,"SELECT address_id FROM shipping_address WHERE user_id=? AND is_default=TRUE ORDER BY address_id LIMIT 1 FOR UPDATE",uid);var r=p.executeQuery()){
+            if(r.next())addressId=r.getInt(1);
+        }
+        if(addressId==null)update(c,"INSERT INTO shipping_address(user_id,address_name,recipient_name,recipient_phone,postal_code,base_address,detail_address,is_default) VALUES (?,'기본 배송지',?,?,?,?,?,TRUE)",uid,recipient,rPhone,postal,base,detail);
+        else update(c,"UPDATE shipping_address SET recipient_name=?,recipient_phone=?,postal_code=?,base_address=?,detail_address=? WHERE address_id=? AND user_id=?",recipient,rPhone,postal,base,detail,addressId,uid);
+    }
+    // ▲▲▲ [④ 서포터·배송지 끝] ▲▲▲
     static String summary(Connection c,String where,Object... args)throws SQLException{
         String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료'),0)";
         return rows(c,"SELECT p.project_id,p.project_name,p.project_status,u.name AS maker,p.target_amount,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS achievement_pct,(SELECT action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS approval,(SELECT reason FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS reason FROM project p JOIN users u ON u.id=p.maker_id"+where+" ORDER BY p.project_id DESC LIMIT 50",args);
@@ -221,7 +244,11 @@ final class Operations {
             }
             case 10:{arity(f,0);return rows(c,"SELECT p.project_name AS 프로젝트명,r.reward_name AS 리워드명,f.quantity AS 후원수량,f.funding_amount AS 후원금액,f.funding_date AS 후원일시,f.funding_status AS 후원상태,p.project_id AS project_id,f.funding_id AS funding_id FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
             case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
-                return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status FROM funding f LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+                return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
+                    // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
+                    +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
+                    +"COALESCE(CONCAT('(',a.postal_code,') ',a.base_address,' ',a.detail_address),'배송지 미등록') AS shipping_address "
+                    +"FROM funding f JOIN users su ON su.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id LEFT JOIN shipping_address a ON a.address_id=f.address_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
             case 13:{arity(f,3);int id=positive(f[0]);String action=f[1];require(action.equals("승인")||action.equals("거절"),INVALID_INPUT,"승인 또는 거절을 입력하세요.");
                 if(action.equals("거절"))text(f[2]);
                 require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status='대기' FOR UPDATE",id),INVALID_STATE,"승인 대기 프로젝트가 아닙니다.");
@@ -231,7 +258,9 @@ final class Operations {
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
             case 14:{if(f.length==0)return summary(c,"",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
-            case 15:{arity(f,0);return rows(c,"SELECT id,login_id,name,role,phone_number,bio FROM users WHERE id=?",uid);}
+            case 15:{arity(f,0);
+                // [④ 서포터·배송지] 기본 배송지 5칸을 맨 뒤에 붙인다. (없으면 빈 칸, 기존 6칸 화면은 그대로 동작)
+                return rows(c,"SELECT u.id,u.login_id,u.name,u.role,u.phone_number,u.bio,a.recipient_name,a.recipient_phone,a.postal_code,a.base_address,a.detail_address FROM users u LEFT JOIN shipping_address a ON a.address_id=(SELECT MIN(d.address_id) FROM shipping_address d WHERE d.user_id=u.id AND d.is_default=TRUE) WHERE u.id=?",uid);}
             case 17:{arity(f,2);int id=positive(f[0]), rid=positive(f[1]);
                 if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
@@ -275,7 +304,8 @@ final class Operations {
                         +"\n\n"+rows(c,"SELECT "+masked+" AS 작성자,rv.rating AS 별점,rv.content AS 내용,DATE_FORMAT(rv.created_at,'%Y-%m-%d') AS 작성일 FROM project_review rv JOIN users u ON u.id=rv.supporter_id WHERE rv.project_id=? ORDER BY rv.review_id DESC LIMIT 50",id);
             }
             case 19:{
-                arity(f,6);
+                // [④ 서포터·배송지] 서포터는 배송지 5칸을 더 보낼 수 있다. (6칸 = 배송지 변경 없음, 11칸 = 배송지 포함)
+                require(f.length==6||(f.length==11&&"SUPPORTER".equals(u.getRole())),FORMAT_ERROR,"필드 개수 오류");
                 String newName=text(f[0]).trim();
                 String phone=text(f[1]).trim();
                 String bio=f[2].trim();
@@ -301,6 +331,7 @@ final class Operations {
 
                 int changed=update(c,"UPDATE users SET name=?, phone_number=?, bio=? WHERE id=?",newName,phone,bio,uid);
                 require(changed==1,NOT_FOUND,"회원정보를 찾을 수 없습니다.");
+                if(f.length==11)saveDefaultAddress(c,uid,f);
                 return changingPassword?"개인정보와 비밀번호가 수정되었습니다.":"개인정보 수정 완료";
             }
             default:throw new Failure(FORMAT_ERROR,"지원하지 않는 TYPE");

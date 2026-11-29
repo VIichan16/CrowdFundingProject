@@ -88,6 +88,20 @@ public class FundingService {
 
             // 동일 리워드 추가 후원 허용을 위해 중복 신청 차단(duplicateSql) 로직 제거
 
+            // [④ 서포터·배송지] 기본 배송지가 없으면 메이커가 보낼 곳을 알 수 없으므로 후원을 막는다.
+            String addressSql = """
+                SELECT 1
+                FROM shipping_address
+                WHERE user_id = ?
+                  AND is_default = TRUE
+                """;
+
+            if (!exists(conn, addressSql, supporterId)) {
+                throw new BusinessException(
+                        "배송지가 없습니다. 마이페이지 > 개인 정보 수정에서 배송지를 먼저 등록하세요."
+                );
+            }
+
             // 2. 리워드 행 잠금 및 금액·재고 확인
             BigDecimal amount;
             Integer remaining;

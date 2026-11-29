@@ -596,7 +596,11 @@ public final class SocketDesktop extends JFrame {
         CardLayout infoCards = new CardLayout();
         JPanel infoPanel = new JPanel(infoCards);
 
-        String[] infoLabels = {"아이디", "이름", "역할", "전화번호", "자기소개"};
+        // [④ 서포터·배송지] 서포터는 기본 배송지 줄을 하나 더 보여 준다.
+        boolean supporterPage = "SUPPORTER".equals(role);
+        String[] infoLabels = supporterPage
+                ? new String[]{"아이디", "이름", "역할", "전화번호", "자기소개", "배송지"}
+                : new String[]{"아이디", "이름", "역할", "전화번호", "자기소개"};
         JLabel[] infoValues = new JLabel[infoLabels.length];
         JPanel infoView = new JPanel(new BorderLayout(10, 10));
         infoView.setBorder(BorderFactory.createEmptyBorder(6, 12, 12, 12));
@@ -644,8 +648,18 @@ public final class SocketDesktop extends JFrame {
         JPasswordField currentPw = new JPasswordField();
         JPasswordField newPw = new JPasswordField();
         JPasswordField confirmPw = new JPasswordField();
-        JComponent[] inputs = {userId, userName, phone, bio, currentPw, newPw, confirmPw};
-        String[] labels = {"아이디", "이름", "전화번호", "자기소개", "현재 비밀번호", "새 비밀번호", "새 비밀번호 확인"};
+        // [④ 서포터·배송지] 서포터만 배송지 입력칸 5개를 더 둔다. (모두 비우면 배송지를 바꾸지 않음)
+        JTextField recipient = new JTextField();
+        JTextField recipientPhone = new JTextField();
+        JTextField postalCode = new JTextField();
+        JTextField baseAddress = new JTextField();
+        JTextField detailAddress = new JTextField();
+        JComponent[] inputs = supporterPage
+                ? new JComponent[]{userId, userName, phone, bio, recipient, recipientPhone, postalCode, baseAddress, detailAddress, currentPw, newPw, confirmPw}
+                : new JComponent[]{userId, userName, phone, bio, currentPw, newPw, confirmPw};
+        String[] labels = supporterPage
+                ? new String[]{"아이디", "이름", "전화번호", "자기소개", "배송지 수령인", "수령인 연락처", "우편번호 (5자리)", "기본 주소", "상세 주소 (선택)", "현재 비밀번호", "새 비밀번호", "새 비밀번호 확인"}
+                : new String[]{"아이디", "이름", "전화번호", "자기소개", "현재 비밀번호", "새 비밀번호", "새 비밀번호 확인"};
         for (int i = 0; i < labels.length; i++) {
             gbc.gridx = 0; gbc.gridy = i; gbc.weightx = 0;
             JLabel label = new JLabel(labels[i]);
@@ -696,6 +710,13 @@ public final class SocketDesktop extends JFrame {
                 infoValues[2].setText(roleName(data[3]));
                 infoValues[3].setText(data[4]);
                 infoValues[4].setText(data[5].isEmpty() ? "-" : data[5]);
+                if (supporterPage) {
+                    // 응답 맨 뒤 5칸: 수령인, 수령인 연락처, 우편번호, 기본 주소, 상세 주소 (없으면 빈 칸)
+                    boolean hasAddress = data.length >= 11 && !data[6].isEmpty() && !data[6].equals("null");
+                    infoValues[5].setText(hasAddress
+                            ? data[6] + " · " + data[7] + " · (" + data[8] + ") " + data[9] + " " + data[10]
+                            : "미등록 (후원하려면 [개인 정보 수정]에서 등록하세요)");
+                }
                 infoStatus.setText(" ");
                 editInfo.setEnabled(true);
             }), () -> infoStatus.setText("다른 요청을 처리 중입니다. 잠시 후 [내 정보]를 다시 눌러 주세요."));
@@ -708,6 +729,11 @@ public final class SocketDesktop extends JFrame {
             userName.setText(data[2]);
             phone.setText(data[4]);
             bio.setText(data[5]);
+            JTextField[] addressFields = {recipient, recipientPhone, postalCode, baseAddress, detailAddress};
+            for (int i = 0; i < addressFields.length; i++) {
+                String v = data.length > 6 + i ? data[6 + i] : "";
+                addressFields[i].setText(v.equals("null") ? "" : v);
+            }
             clearPasswords.run();
             infoCards.show(infoPanel, "edit");
         });
@@ -736,7 +762,21 @@ public final class SocketDesktop extends JFrame {
                 JOptionPane.showMessageDialog(dialog, "새 비밀번호와 비밀번호 확인이 일치하지 않습니다.");
                 return;
             }
-            String[] vals = {userName.getText().strip(), phone.getText().strip(), bio.getText().strip(), current, next, confirm};
+            String[] vals = supporterPage
+                    ? new String[]{userName.getText().strip(), phone.getText().strip(), bio.getText().strip(), current, next, confirm,
+                            recipient.getText().strip(), recipientPhone.getText().strip(), postalCode.getText().strip(), baseAddress.getText().strip(), detailAddress.getText().strip()}
+                    : new String[]{userName.getText().strip(), phone.getText().strip(), bio.getText().strip(), current, next, confirm};
+            if (supporterPage) {
+                boolean anyAddress = !(vals[6] + vals[7] + vals[8] + vals[9] + vals[10]).isEmpty();
+                if (anyAddress && (vals[6].isEmpty() || vals[7].isEmpty() || vals[8].isEmpty() || vals[9].isEmpty())) {
+                    JOptionPane.showMessageDialog(dialog, "배송지는 수령인, 수령인 연락처, 우편번호, 기본 주소를 모두 입력하세요. (상세 주소는 선택)");
+                    return;
+                }
+                if (anyAddress && !vals[8].matches("[0-9]{5}")) {
+                    JOptionPane.showMessageDialog(dialog, "우편번호는 숫자 5자리로 입력하세요.");
+                    return;
+                }
+            }
             for (String v : vals) {
                 if (v.contains("\t") || v.contains("\n") || v.contains("\r")) {
                     JOptionPane.showMessageDialog(dialog, "입력값에 탭이나 줄바꿈을 사용할 수 없습니다.");
@@ -2564,7 +2604,10 @@ public final class SocketDesktop extends JFrame {
                 java.util.Map.entry("reward_name", "리워드명"), java.util.Map.entry("total_quantity", "전체 수량"),
                 java.util.Map.entry("remaining_quantity", "남은 수량"), java.util.Map.entry("pledged_quantity", "후원 수량"),
                 java.util.Map.entry("quantity", "수량"), java.util.Map.entry("funding_amount", "후원 금액"),
-                java.util.Map.entry("funding_status", "후원 상태"));
+                java.util.Map.entry("funding_status", "후원 상태"),
+                // [④ 서포터·배송지] TYPE 12 후원 내역에 붙은 열
+                java.util.Map.entry("supporter_name", "서포터"), java.util.Map.entry("recipient_name", "수령인"),
+                java.util.Map.entry("recipient_phone", "수령인 연락처"), java.util.Map.entry("shipping_address", "배송지"));
         String[] titles = {"프로젝트 요약", "리워드별 현황", "최근 후원 내역 (최대 50건)"};
         String[] blocks = body.split("\n\n");
         for (int b = 0; b < Math.min(blocks.length, titles.length); b++) {
@@ -2598,7 +2641,7 @@ public final class SocketDesktop extends JFrame {
                     model.addRow(values.toArray());
                 }
                 JTable table = new JTable(model); table.setRowHeight(30); table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-                for (int j = 0; j < table.getColumnCount(); j++) table.getColumnModel().getColumn(j).setPreferredWidth(115);
+                for (int j = 0; j < table.getColumnCount(); j++) table.getColumnModel().getColumn(j).setPreferredWidth(columns.get(j).equals("배송지") ? 320 : 115);
                 JScrollPane scroll = new JScrollPane(table); scroll.setPreferredSize(new Dimension(450, Math.min(220, 55 + 30 * model.getRowCount()))); target.add(scroll);
             }
             target.add(Box.createVerticalStrut(12));
