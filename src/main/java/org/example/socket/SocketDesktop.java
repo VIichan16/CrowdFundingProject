@@ -358,7 +358,7 @@ public final class SocketDesktop extends JFrame {
         int[] menu = switch (role) {
             case "MAKER" -> new int[]{0, 12, 2, 7, 8, 9, 15};
             case "SUPPORTER" -> new int[]{0, 15};
-            case "ADMIN" -> new int[]{0, 14, 15};
+            case "ADMIN" -> new int[]{0, 15};
             default -> new int[]{1, 11};
         };
 
