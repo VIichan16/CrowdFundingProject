@@ -65,7 +65,6 @@ public final class SocketDesktop extends JFrame {
     );
 
     private final JCheckBox pending = new JCheckBox("승인 대기만");
-    private final JButton approve = new JButton("선택 프로젝트 심사");
     private JSplitPane split, mainSplit;
     private JPanel work, catalogPanel, centerContent;
     private final JButton entrySwitch = new JButton("회원가입");
@@ -178,7 +177,6 @@ public final class SocketDesktop extends JFrame {
         JPanel actions = new JPanel(new GridLayout(1, 0, 4, 4));
         actions.add(detail);
         actions.add(pending);
-        actions.add(approve);
 
         JPanel filterBar = new JPanel(new GridLayout(2, 2, 4, 4));
         filterBar.add(categoryFilter);
@@ -265,20 +263,17 @@ public final class SocketDesktop extends JFrame {
         pending.addActionListener(e -> refresh());
         detail.addActionListener(e -> openProject());
 
-        approve.addActionListener(e -> {
-            String id = selected();
-            if (id == null || busy) return;
-            page(13);
-            ((JTextField) fields.get(0)).setText(id);
-        });
-
         catalog.getSelectionModel().addListSelectionListener(e -> {
         });
 
         catalog.addMouseListener(new java.awt.event.MouseAdapter() {
             @Override
             public void mouseClicked(java.awt.event.MouseEvent e) {
-                if (e.getClickCount() == 2) openProject();
+                if (e.getClickCount() == 2 && SwingUtilities.isLeftMouseButton(e) && catalog.rowAtPoint(e.getPoint()) >= 0) {
+                    int row = catalog.rowAtPoint(e.getPoint());
+                    catalog.setRowSelectionInterval(row, row);
+                    openProject();
+                }
             }
         });
 
@@ -350,7 +345,6 @@ public final class SocketDesktop extends JFrame {
 
     private void menu() {
         pending.setVisible(role.equals("ADMIN"));
-        approve.setVisible(role.equals("ADMIN"));
         pending.setSelected(role.equals("ADMIN"));
         nav.removeAll();
 
@@ -364,13 +358,14 @@ public final class SocketDesktop extends JFrame {
         int[] menu = switch (role) {
             case "MAKER" -> new int[]{0, 12, 2, 7, 8, 9, 15};
             case "SUPPORTER" -> new int[]{0, 15};
-            case "ADMIN" -> new int[]{0, 14, 13, 15};
+            case "ADMIN" -> new int[]{0, 14, 15};
             default -> new int[]{1, 11};
         };
 
         for (int t : menu) button(TITLES[t], () -> {
             if (t == 1) showLoginDialog();
             else if (t == 15) openMyPageDialog();
+            else if (t == 14) openAdminFundingDialog("", this);
             else page(t);
         });
 
@@ -477,7 +472,7 @@ public final class SocketDesktop extends JFrame {
                 role = values.length > 0 ? values[0] : "";
                 name = values.length > 1 ? values[1] : "";
                 menu();
-                page(role.equals("ADMIN") ? 14 : role.equals("MAKER") ? 12 : 0);
+                page(role.equals("MAKER") ? 12 : 0);
                 dialog.dispose();
                 refresh();
             });
@@ -1488,7 +1483,7 @@ public final class SocketDesktop extends JFrame {
                 menu();
 
                 if (!role.isEmpty()) {
-                    page(role.equals("ADMIN") ? 14 : role.equals("MAKER") ? 12 : 0);
+                    page(role.equals("MAKER") ? 12 : 0);
                 }
             }
 
@@ -1614,6 +1609,56 @@ public final class SocketDesktop extends JFrame {
                 } catch (IllegalArgumentException ignored) {}
             }
             loadCatalogImages(modelRow + 1);
+        });
+    }
+
+    private void submitAdminReview(JDialog owner, String id, String action) {
+        if (!"ADMIN".equals(role)) return;
+        if (busy) {
+            JOptionPane.showMessageDialog(owner, "서버 응답을 기다린 후 다시 시도하세요.");
+            return;
+        }
+        String reason = "";
+        if ("거절".equals(action)) {
+            reason = JOptionPane.showInputDialog(owner, "거절 사유를 입력하세요.");
+            if (reason == null) return;
+            reason = reason.strip();
+            if (reason.isBlank() || reason.indexOf('\t') >= 0 || reason.indexOf('\n') >= 0 || reason.indexOf('\r') >= 0) {
+                JOptionPane.showMessageDialog(owner, "거절 사유를 한 줄로 입력하세요.");
+                return;
+            }
+        }
+        if (JOptionPane.showConfirmDialog(owner, action + " 처리하시겠습니까?", "프로젝트 심사", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
+        if (busy || !"ADMIN".equals(role)) return;
+        request(13, id + "\t" + action + "\t" + reason, result -> {
+            JOptionPane.showMessageDialog(owner, result.body());
+            if (result.code() == Packet.SUCCESS) {
+                owner.dispose();
+                refresh();
+            }
+        });
+    }
+
+    private void openAdminFundingDialog(String id, Window owner) {
+        if (!"ADMIN".equals(role)) return;
+        if (busy) {
+            JOptionPane.showMessageDialog(owner, "서버 응답을 기다린 후 다시 시도하세요.");
+            return;
+        }
+        request(14, id, result -> {
+            if (result.code() != Packet.SUCCESS) {
+                JOptionPane.showMessageDialog(owner, result.body());
+                return;
+            }
+            JDialog dialog = new JDialog(owner, id.isEmpty() ? "전체 펀딩 현황" : "프로젝트 펀딩 현황", Dialog.ModalityType.MODELESS);
+            dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+            JPanel content = new JPanel();
+            content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
+            render(result, 14, content);
+            dialog.setContentPane(new JScrollPane(content));
+            dialog.setSize(1050, 520);
+            dialog.setLocationRelativeTo(owner);
+            dialog.setVisible(true);
         });
     }
 
@@ -2155,6 +2200,21 @@ public final class SocketDesktop extends JFrame {
             root.add(left, BorderLayout.WEST);
             root.add(rightContent, BorderLayout.CENTER);
 
+            if ("ADMIN".equals(role)) {
+                JPanel adminActions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
+                JButton funding = new JButton("펀딩 현황");
+                funding.addActionListener(e -> openAdminFundingDialog(id, dialog));
+                adminActions.add(funding);
+                if (data.length > 7 && "대기".equals(data[7])) {
+                    JButton approveButton = new JButton("승인");
+                    JButton rejectButton = new JButton("거절");
+                    approveButton.addActionListener(e -> submitAdminReview(dialog, id, "승인"));
+                    rejectButton.addActionListener(e -> submitAdminReview(dialog, id, "거절"));
+                    adminActions.add(approveButton);
+                    adminActions.add(rejectButton);
+                }
+                root.add(adminActions, BorderLayout.SOUTH);
+            }
             dialog.setContentPane(root);
             dialog.setVisible(true);
 
