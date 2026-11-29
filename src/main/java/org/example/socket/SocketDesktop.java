@@ -42,7 +42,7 @@ public final class SocketDesktop extends JFrame {
 
     private final JPanel nav = new JPanel(), form = new JPanel(), output = new JPanel();
     private final JLabel account = new JLabel("로그인 전"), heading = new JLabel(), status = new JLabel("서버를 먼저 실행하세요.");
-    private final JButton submit = new JButton("실행");
+    private final JButton submit = new FlatButton("실행");
     private final ArrayList<JComponent> fields = new ArrayList<>();
     private final DefaultTableModel catalogModel = new DefaultTableModel(
             new String[]{"ID", "사진", "프로젝트", "카테고리", "상태", "모집금액", "마감일", "좋아요 수"}, 0
@@ -61,13 +61,27 @@ public final class SocketDesktop extends JFrame {
     );
     private final JTextField keywordFilter = new JTextField();
     private final JComboBox<String> sortOption = new JComboBox<>(
-            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순", "모집금액 높은순", "마감임박순", "좋아요 많은순"}
+            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순", "목표금액 높은순", "마감임박순", "좋아요 많은순"}
     );
 
     private final JCheckBox pending = new JCheckBox("승인 대기만");
     private JSplitPane split, mainSplit;
     private JPanel work, catalogPanel, centerContent;
-    private final JButton entrySwitch = new JButton("회원가입");
+    private final JPanel projectGrid = new ProjectGrid();
+    private static final class ProjectGrid extends JPanel implements Scrollable {
+        public Dimension getPreferredScrollableViewportSize(){return new Dimension(1000,500);}
+        public int getScrollableUnitIncrement(Rectangle r,int o,int d){return 24;}
+        public int getScrollableBlockIncrement(Rectangle r,int o,int d){return Math.max(24,r.height-24);}
+        public boolean getScrollableTracksViewportWidth(){return true;}
+        public boolean getScrollableTracksViewportHeight(){return false;}
+    }
+    private final JLabel projectCount = new JLabel("프로젝트를 불러오는 중");
+    private final JLabel homeStatus = new JLabel("서버 연결 대기 중");
+    private final java.util.Map<String, ImageIcon> coverImages = new java.util.HashMap<>();
+    private static final Color INK = new Color(23, 23, 23), ACCENT = new Color(23, 23, 23), SURFACE = new Color(247, 247, 248), LINE = new Color(229, 231, 235);
+    private boolean gridQueued;
+
+    private final JButton entrySwitch = new FlatButton("회원가입");
     private String projectImage;
     private Socket socket;
     private DataInputStream in;
@@ -81,9 +95,27 @@ public final class SocketDesktop extends JFrame {
         int port = args.length == 0 ? 9090 : Integer.parseInt(args[0]);
         SwingUtilities.invokeLater(() -> {
             try {
-                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+                UIManager.setLookAndFeel(new javax.swing.plaf.metal.MetalLookAndFeel());
+                UIManager.put("control", Color.WHITE);
+                UIManager.put("Panel.background", Color.WHITE);
+                UIManager.put("ComboBox.background", SURFACE);
+                UIManager.put("ComboBox.foreground", INK);
+                UIManager.put("TextField.background", SURFACE);
+                UIManager.put("TextField.border", BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(LINE),BorderFactory.createEmptyBorder(7,10,7,10)));
+                UIManager.put("ScrollBar.width", 9);
+                UIManager.put("nimbusBase", new Color(220, 220, 220));
+                UIManager.put("nimbusBlueGrey", new Color(225, 225, 225));
+                UIManager.put("nimbusLightBackground", Color.WHITE);
+                UIManager.put("nimbusSelectedText", INK);
+                UIManager.put("textForeground", INK);
+                UIManager.put("Table.selectionForeground", INK);
+                UIManager.put("Table.selectionBackground", new Color(235, 235, 235));
+                UIManager.put("nimbusFocus", ACCENT);
+                UIManager.put("nimbusSelectionBackground", new Color(235, 235, 235));
+                UIManager.put("text", INK);
+                UIManager.put("Table.alternateRowColor", SURFACE);
             } catch (Exception ignored) {}
-            Font baseFont = new Font("맑은 고딕", Font.PLAIN, 15);
+            Font baseFont = new Font(Font.SANS_SERIF, Font.PLAIN, 14);
             for (String key : new String[]{
                     "Label.font", "Button.font", "ToggleButton.font", "CheckBox.font",
                     "RadioButton.font", "ComboBox.font", "TextField.font", "PasswordField.font",
@@ -101,27 +133,27 @@ public final class SocketDesktop extends JFrame {
         this.port = port;
         setDefaultCloseOperation(EXIT_ON_CLOSE);
         setSize(1280, 760);
-        setMinimumSize(new Dimension(720, 580));
+        setMinimumSize(new Dimension(980, 650));
         setLocationRelativeTo(null);
 
         JPanel root = new JPanel(new BorderLayout(18, 16));
         root.setBorder(BorderFactory.createEmptyBorder(18, 22, 16, 22));
-        root.setBackground(new Color(246, 248, 250));
+        root.setBackground(new Color(255, 255, 255));
         setContentPane(root);
 
-        JLabel title = new JLabel("크라우드펀딩");
+        JLabel title = new JLabel("FUNDING.");
         title.setFont(title.getFont().deriveFont(Font.BOLD, 27f));
-        title.setForeground(new Color(28, 38, 52));
+        title.setForeground(ACCENT);
 
         JPanel bar = new JPanel(new BorderLayout(12, 0));
         bar.setOpaque(false);
         bar.setBorder(BorderFactory.createEmptyBorder(2, 2, 10, 2));
         bar.add(title, BorderLayout.WEST);
         account.setFont(account.getFont().deriveFont(Font.BOLD, 14f));
-        account.setForeground(new Color(76, 86, 96));
+        account.setForeground(new Color(86, 86, 86));
         bar.add(account, BorderLayout.EAST);
 
-        nav.setLayout(new FlowLayout(FlowLayout.LEFT, 8, 5));
+        nav.setLayout(new FlowLayout(FlowLayout.LEFT, 6, 3));
         nav.setOpaque(false);
         JPanel topArea = new JPanel(new BorderLayout(0, 8));
         topArea.setOpaque(false);
@@ -160,43 +192,51 @@ public final class SocketDesktop extends JFrame {
         split.setEnabled(false);
 
         work.add(split, BorderLayout.CENTER);
-        status.setForeground(new Color(105, 115, 125));
+        status.setForeground(new Color(115, 115, 115));
         status.setFont(status.getFont().deriveFont(12f));
         work.add(status, BorderLayout.SOUTH);
 
         catalogPanel = new JPanel(new BorderLayout(0, 10));
         catalogPanel.setPreferredSize(new Dimension(610, 0));
-        catalogPanel.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(225, 230, 235)),
-                BorderFactory.createEmptyBorder(14, 14, 14, 14)));
+        catalogPanel.setBorder(BorderFactory.createEmptyBorder(12, 0, 0, 0));
         catalogPanel.setBackground(Color.WHITE);
 
-        JButton refreshBtn = new JButton("새로고침");
-        JButton detail = new JButton("상세·리워드 사진");
-
-        JPanel actions = new JPanel(new GridLayout(1, 0, 4, 4));
-        actions.add(detail);
-        actions.add(pending);
-
-        JPanel filterBar = new JPanel(new GridLayout(2, 2, 4, 4));
-        filterBar.add(categoryFilter);
-        filterBar.add(statusFilter);
-        filterBar.add(keywordFilter);
-        filterBar.add(sortOption);
-
-        JPanel filterArea = new JPanel(new BorderLayout(8, 0));
-        filterArea.add(filterBar, BorderLayout.CENTER);
-        filterArea.add(refreshBtn, BorderLayout.EAST);
-
-        JPanel catalogTop = new JPanel(new BorderLayout(0, 4));
-        catalogTop.add(actions, BorderLayout.NORTH);
-        catalogTop.add(filterArea, BorderLayout.SOUTH);
-
+        JButton refreshBtn = new FlatButton("새로고침");
+        JButton detail = new FlatButton("선택한 프로젝트 보기");
+        JPanel catalogTop = new JPanel(new BorderLayout(0, 12));
+        catalogTop.setOpaque(false);
+        JPanel intro = new JPanel(new BorderLayout(12, 0));
+        intro.setOpaque(false);
+        JPanel copy = new JPanel(); copy.setOpaque(false); copy.setLayout(new BoxLayout(copy, BoxLayout.Y_AXIS));
+        JLabel eyebrow = new JLabel("DISCOVER  /  새로운 가능성"); eyebrow.setForeground(ACCENT);
+        JLabel headline = new JLabel("새로운 프로젝트 발견"); headline.setFont(headline.getFont().deriveFont(Font.BOLD, 24f));
+        copy.add(eyebrow); copy.add(Box.createVerticalStrut(5)); copy.add(headline);
+        intro.add(copy, BorderLayout.CENTER); JPanel refreshWrap=new JPanel(new FlowLayout(FlowLayout.RIGHT,0,0)); refreshWrap.setOpaque(false); refreshWrap.add(refreshBtn); intro.add(refreshWrap, BorderLayout.EAST);
+        catalogTop.add(intro, BorderLayout.NORTH);
+        JPanel filters = new JPanel(new GridLayout(1, 4, 10, 0)); filters.setOpaque(false);
+        keywordFilter.putClientProperty("JTextField.placeholderText", "프로젝트 검색");
+        keywordFilter.setToolTipText("프로젝트 이름 검색");
+        JPanel searchBox = new JPanel(new BorderLayout(6,0)); searchBox.setOpaque(false);
+        searchBox.add(keywordFilter); keywordFilter.setPreferredSize(new Dimension(180,40)); keywordFilter.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(LINE),BorderFactory.createEmptyBorder(8,12,8,12)));
+        filters.add(searchBox); filters.add(categoryFilter); filters.add(statusFilter); filters.add(sortOption);
+        catalogTop.add(filters, BorderLayout.CENTER);
+        JPanel quick = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0)); quick.setOpaque(false);
+        String[] quickLabels = {"전체", "인기", "신규", "마감 임박"}; int[] quickSort = {0,7,1,6};
+        ButtonGroup group = new ButtonGroup();
+        for(int i=0;i<quickLabels.length;i++){ final int idx=i; JToggleButton chip=new FlatToggle(quickLabels[i]); group.add(chip); quick.add(chip); if(i==0)chip.setSelected(true); chip.addActionListener(e->{statusFilter.setSelectedItem(idx==3?"진행중":"전체 상태"); sortOption.setSelectedIndex(quickSort[idx]);}); }
+        JPanel strip = new JPanel(new BorderLayout()); strip.setOpaque(false); strip.add(quick,BorderLayout.WEST); strip.add(projectCount,BorderLayout.EAST);
+        catalogTop.add(strip,BorderLayout.SOUTH);
         catalogPanel.add(catalogTop, BorderLayout.NORTH);
-        JScrollPane catalogScroll = new JScrollPane(catalog);
-        catalogScroll.setBorder(BorderFactory.createLineBorder(new Color(232, 236, 240)));
+        projectGrid.setBackground(Color.WHITE);
+        JScrollPane catalogScroll = new JScrollPane(projectGrid); catalogScroll.setBorder(BorderFactory.createEmptyBorder());
+        catalogScroll.getViewport().setBackground(Color.WHITE);
+        catalogScroll.getVerticalScrollBar().setUnitIncrement(24);
         catalogPanel.add(catalogScroll, BorderLayout.CENTER);
-
+        catalogPanel.add(homeStatus, BorderLayout.SOUTH);
+        status.addPropertyChangeListener("text", e -> homeStatus.setText(status.getText()));
+        catalogModel.addTableModelListener(e -> queueProjectGrid());
+        catalogSorter.addRowSorterListener(e -> queueProjectGrid());
+        catalogScroll.getViewport().addComponentListener(new java.awt.event.ComponentAdapter(){public void componentResized(java.awt.event.ComponentEvent e){queueProjectGrid();}});
         mainSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, catalogPanel, work);
         mainSplit.setResizeWeight(.52);
         mainSplit.setDividerLocation(0.52);
@@ -226,8 +266,8 @@ public final class SocketDesktop extends JFrame {
         catalog.setShowVerticalLines(false);
         catalog.setIntercellSpacing(new Dimension(0, 1));
         catalog.setFillsViewportHeight(true);
-        catalog.setSelectionBackground(new Color(221, 239, 233));
-        catalog.setSelectionForeground(new Color(18, 55, 43));
+        catalog.setSelectionBackground(new Color(235, 235, 235));
+        catalog.setSelectionForeground(INK);
         catalog.getTableHeader().setPreferredSize(new Dimension(0, 34));
         catalog.setFont(catalog.getFont().deriveFont(15f));
         catalog.getTableHeader().setFont(catalog.getTableHeader().getFont().deriveFont(Font.BOLD, 15f));
@@ -280,6 +320,7 @@ public final class SocketDesktop extends JFrame {
             }
         });
 
+        primary(submit);
         submit.addActionListener(e -> send());
         getRootPane().setDefaultButton(submit);
 
@@ -287,6 +328,98 @@ public final class SocketDesktop extends JFrame {
         page(0);
         refresh();
         applyCatalogFilterAndSort();
+    }
+
+    private static void paintButton(Graphics g, AbstractButton b, boolean primary) {
+        Graphics2D q=(Graphics2D)g.create();
+        q.setRenderingHint(RenderingHints.KEY_ANTIALIASING,RenderingHints.VALUE_ANTIALIAS_ON);
+        boolean dark=primary || b.isSelected();
+        Color fill=dark ? INK : SURFACE;
+        if(b.getModel().isRollover()) fill=dark?new Color(55,55,55):new Color(232,233,235);
+        if(b.getModel().isPressed()) fill=dark?new Color(75,75,75):new Color(218,220,223);
+        if(!b.isEnabled()) fill=new Color(238,238,238);
+        q.setColor(fill); q.fillRoundRect(0,0,b.getWidth(),b.getHeight(),14,14);
+        if(b.hasFocus()){q.setColor(new Color(130,130,130));q.drawRoundRect(1,1,b.getWidth()-3,b.getHeight()-3,14,14);}
+        q.dispose();
+    }
+    private static void setupButton(AbstractButton b){
+        b.setOpaque(false); b.setContentAreaFilled(false); b.setBorderPainted(false);
+        b.setFocusPainted(false); b.setRolloverEnabled(true);
+        b.setBorder(BorderFactory.createEmptyBorder(10,16,10,16));
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+    }
+    private static final class FlatButton extends JButton {
+        FlatButton(){this("");}
+        FlatButton(String text){super(text);setupButton(this);}
+        @Override protected void paintComponent(Graphics g){
+            boolean dark=Boolean.TRUE.equals(getClientProperty("primary"));
+            paintButton(g,this,dark); super.paintComponent(g);
+        }
+    }
+    private static final class FlatToggle extends JToggleButton {
+        FlatToggle(String text){super(text);setupButton(this);addItemListener(e->setForeground(isSelected()?Color.WHITE:INK));}
+        @Override protected void paintComponent(Graphics g){paintButton(g,this,false);super.paintComponent(g);}
+    }
+    private static void primary(JButton button) {
+        button.putClientProperty("primary",true); button.setForeground(Color.WHITE);
+        button.setFont(button.getFont().deriveFont(Font.BOLD));
+    }
+
+    private void queueProjectGrid() {
+        if(gridQueued) return; gridQueued=true;
+        SwingUtilities.invokeLater(() -> {gridQueued=false; rebuildProjectGrid();});
+    }
+
+    private void rebuildProjectGrid() {
+        projectGrid.removeAll();
+        int count=catalog.getRowCount();
+        projectCount.setText(count + "개 프로젝트");
+        int width=projectGrid.getParent()==null?1100:projectGrid.getParent().getWidth();
+        int cols=Math.max(1, Math.min(4, width/245));
+        projectGrid.setLayout(new BorderLayout());
+        JPanel tiles=new JPanel(new GridLayout(0,cols,22,24)); tiles.setOpaque(false);
+        tiles.setBorder(BorderFactory.createEmptyBorder(8,2,14,2));
+        if(count==0){JLabel empty=new JLabel("표시할 프로젝트가 없습니다. 검색 조건을 바꾸거나 새로고침하세요.",SwingConstants.CENTER); empty.setForeground(INK); projectGrid.add(empty,BorderLayout.CENTER);}
+        else {
+            for(int view=0;view<count;view++){
+                int row=catalog.convertRowIndexToModel(view);
+                String id=String.valueOf(catalogModel.getValueAt(row,0));
+                String title=String.valueOf(catalogModel.getValueAt(row,2));
+                String category=String.valueOf(catalogModel.getValueAt(row,3));
+                String state=String.valueOf(catalogModel.getValueAt(row,4));
+                String amount=String.valueOf(catalogModel.getValueAt(row,5));
+                String deadline=String.valueOf(catalogModel.getValueAt(row,6));
+                String likes=String.valueOf(catalogModel.getValueAt(row,7));
+                JPanel card=new JPanel(new BorderLayout(0,10)); card.setBackground(Color.WHITE);
+                card.setBorder(BorderFactory.createEmptyBorder(4,4,12,4));
+                int photoWidth=Math.max(130, (width-22*(cols-1))/cols-16);
+                JLabel photo=new JLabel("이미지 준비 중",SwingConstants.CENTER); photo.setOpaque(true); photo.setBackground(SURFACE); photo.setForeground(new Color(134, 134, 134)); photo.setPreferredSize(new Dimension(photoWidth,Math.min(220,photoWidth)));
+                ImageIcon image=coverImages.get(id); if(image!=null){photo.setText("");photo.setIcon(scaled(image,photoWidth,Math.min(220,photoWidth)));} else photo.setText("대표 이미지 준비 중");
+                card.add(photo,BorderLayout.NORTH);
+                JPanel meta=new JPanel();meta.setOpaque(false);meta.setLayout(new BoxLayout(meta,BoxLayout.Y_AXIS));
+                JLabel tag=new JLabel(category+"  ·  "+state);tag.setForeground(new Color(115, 115, 115));
+                JLabel name=new JLabel("<html><div style='width:"+Math.max(110,photoWidth-8)+"px'>"+escapeHtml(title)+"</div></html>");name.setFont(name.getFont().deriveFont(Font.BOLD,17f));name.setForeground(INK);
+                try {amount=java.text.NumberFormat.getIntegerInstance(java.util.Locale.KOREA).format(new java.math.BigDecimal(amount.replace(",","")));}catch(Exception ignored){}
+                JLabel money=new JLabel("목표 "+amount+"원");money.setForeground(ACCENT);money.setFont(money.getFont().deriveFont(Font.BOLD,16f));
+                JLabel foot=new JLabel("마감 "+deadline+"  ·  ♡ "+likes);foot.setForeground(new Color(115, 115, 115));foot.setFont(foot.getFont().deriveFont(12f));
+                meta.add(tag);meta.add(Box.createVerticalStrut(5));meta.add(name);meta.add(Box.createVerticalStrut(8));meta.add(money);meta.add(Box.createVerticalStrut(5));meta.add(foot);card.add(meta,BorderLayout.CENTER);
+                JButton open=new FlatButton("프로젝트 보기");open.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                Runnable action=()->{if(busy){homeStatus.setText("서버 응답을 기다리는 중입니다. 잠시 후 다시 선택하세요.");return;}openProject(id,title,this);};
+                open.setText("자세히 보기  →"); open.addActionListener(e->action.run());card.add(open,BorderLayout.SOUTH);
+                bindCardClick(card,open,action);
+                tiles.add(card);
+            }
+            for(int i=count;i%cols!=0;i++){JPanel blank=new JPanel();blank.setOpaque(false);tiles.add(blank);}
+            projectGrid.add(tiles,BorderLayout.NORTH);
+        }
+        projectGrid.revalidate();projectGrid.repaint();
+    }
+
+    private static void bindCardClick(Component c, JButton excluded, Runnable action){
+        if(c==excluded)return;
+        c.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        c.addMouseListener(new java.awt.event.MouseAdapter(){public void mouseClicked(java.awt.event.MouseEvent e){if(SwingUtilities.isLeftMouseButton(e))action.run();}});
+        if(c instanceof Container parent) for(Component child:parent.getComponents())bindCardClick(child,excluded,action);
     }
 
     private void syncCategoryFilterOptions() {
@@ -360,6 +493,7 @@ public final class SocketDesktop extends JFrame {
         }
         catalogSorter.setSortKeys(keys);
         catalogSorter.sort();
+        queueProjectGrid();
     }
 
     private void openAdminCenter() {
@@ -371,7 +505,12 @@ public final class SocketDesktop extends JFrame {
         tabs.addTab("회원 관리", adminTable(dialog, 24, new String[]{"회원 번호","아이디","이름","전화번호","권한","상태"}));
         tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유","서포터 수"}));
         tabs.addTab("승인 관리", adminTable(dialog, 16, new String[]{"번호","프로젝트","카테고리","상태"}));
-        dialog.setContentPane(tabs);
+        JPanel adminRoot = new JPanel(new BorderLayout(0, 12));
+        adminRoot.setBackground(Color.WHITE);
+        adminRoot.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
+        JLabel adminTitle = new JLabel("ADMIN CENTER  /  운영 관리"); adminTitle.setFont(adminTitle.getFont().deriveFont(Font.BOLD, 25f)); adminTitle.setForeground(INK);
+        adminRoot.add(adminTitle, BorderLayout.NORTH); adminRoot.add(tabs, BorderLayout.CENTER);
+        dialog.setContentPane(adminRoot);
         dialog.setSize(1120, 650);
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
@@ -380,6 +519,7 @@ public final class SocketDesktop extends JFrame {
 
     private JPanel adminTable(JDialog dialog, int type, String[] columns) {
         JPanel panel = new JPanel(new BorderLayout(12,12));
+        panel.setBackground(Color.WHITE);
         panel.setBorder(BorderFactory.createEmptyBorder(22,22,22,22));
         DefaultTableModel model = new DefaultTableModel(columns,0) {
             public boolean isCellEditable(int r,int c){return false;}
@@ -397,23 +537,23 @@ public final class SocketDesktop extends JFrame {
             if (!"ADMIN".equals(role) || !dialog.isDisplayable()) return;
             info.setText("조회 대기 중...");
             whenIdle(() -> {
-            if (!dialog.isDisplayable() || !panel.isShowing() || !"ADMIN".equals(role)) return;
-            request(type,type==16?"pending":"",result -> {
-                if(!dialog.isDisplayable()) return;
-                if(result.code()!=Packet.SUCCESS){info.setText(result.body());return;}
-                model.setRowCount(0);
-                String[] lines=result.body().split("\n",-1);
-                for(int i=1;i<lines.length;i++){
-                    String[] cells=lines[i].split("\t",-1);
-                    if(cells.length!=columns.length) continue;
-                    for(int j=0;j<cells.length;j++) cells[j]=unescapeCell(cells[j]);
-                    model.addRow(cells);
-                }
-                info.setText("조회 결과: "+model.getRowCount()+"건");
-            });
+                if (!dialog.isDisplayable() || !panel.isShowing() || !"ADMIN".equals(role)) return;
+                request(type,type==16?"pending":"",result -> {
+                    if(!dialog.isDisplayable()) return;
+                    if(result.code()!=Packet.SUCCESS){info.setText(result.body());return;}
+                    model.setRowCount(0);
+                    String[] lines=result.body().split("\n",-1);
+                    for(int i=1;i<lines.length;i++){
+                        String[] cells=lines[i].split("\t",-1);
+                        if(cells.length!=columns.length) continue;
+                        for(int j=0;j<cells.length;j++) cells[j]=unescapeCell(cells[j]);
+                        model.addRow(cells);
+                    }
+                    info.setText("조회 결과: "+model.getRowCount()+"건");
+                });
             }, () -> info.setText("서버 처리 중입니다. 새로고침을 눌러주세요."));
         };
-        JButton reload=new JButton("새로고침"); reload.addActionListener(e->load.run());
+        JButton reload=new FlatButton("새로고침"); reload.addActionListener(e->load.run());
         JPanel top=new JPanel(new BorderLayout(8,8));
         JLabel title=new JLabel(type==24?"회원 관리":type==14?"펀딩 관리 (최근 50개)":"승인 대기 프로젝트");
         title.setFont(new Font("SansSerif",Font.BOLD,24));
@@ -426,7 +566,7 @@ public final class SocketDesktop extends JFrame {
         JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));
         String[] labels=type==24?new String[]{"상세 정보","이용 정지","정지 해제","강제 탈퇴"}:type==14?new String[]{"후원 상세"}:new String[]{"프로젝트 상세","승인","거절"};
         for(String label:labels){
-            JButton b=new JButton(label); actions.add(b);
+            JButton b=new FlatButton(label); if(label.equals("강제 탈퇴") || label.equals("승인")) primary(b); actions.add(b);
             b.addActionListener(e->{
                 if (!"ADMIN".equals(role)) return;
                 if (busy) { info.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
@@ -474,7 +614,7 @@ public final class SocketDesktop extends JFrame {
             case "MAKER" -> new int[]{0, 12, 2, 7, 8, 9, 15};
             case "SUPPORTER" -> new int[]{0, 15};
             case "ADMIN" -> new int[]{0, 15};
-            default -> new int[]{1, 11};
+            default -> new int[]{0, 1, 11};
         };
 
         for (int t : menu) button(TITLES[t], () -> {
@@ -508,26 +648,13 @@ public final class SocketDesktop extends JFrame {
     }
 
     private void button(String title, String subtitle, Runnable action) {
-        JButton b = new JButton();
-        b.setMaximumSize(new Dimension(170, subtitle == null ? 42 : 52));
-        b.setPreferredSize(new Dimension(152, subtitle == null ? 40 : 50));
-        b.setFont(b.getFont().deriveFont(Font.BOLD, 14f));
+        JButton b = new FlatButton();
+        b.setText(title.equals("프로젝트") ? "프로젝트 둘러보기" : title);
+        b.setFont(b.getFont().deriveFont(Font.PLAIN, 14f));
+        b.setPreferredSize(new Dimension(Math.max(92, b.getFontMetrics(b.getFont()).stringWidth(b.getText()) + 36), 40));
         b.setFocusPainted(false);
-        b.setBackground(Color.WHITE);
-        b.setForeground(new Color(47, 58, 70));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(222, 228, 234)),
-                BorderFactory.createEmptyBorder(5, 13, 5, 13)));
-
-        if (subtitle == null || subtitle.isBlank()) {
-            b.setText(title);
-        } else {
-            b.setText("<html><div style='text-align:center;line-height:1.15;'>"
-                    + escapeHtml(title)
-                    + "<br><span style='font-size:10px;font-weight:normal;color:#6C7A89;'>"
-                    + escapeHtml(subtitle) + "</span></div></html>");
-        }
-
+        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        if (title.equals("로그인") || title.equals("관리자 센터") || title.equals("프로젝트 등록")) primary(b);
         b.addActionListener(e -> {
             if (!busy) action.run();
         });
@@ -559,8 +686,9 @@ public final class SocketDesktop extends JFrame {
         panel.add(fieldsPanel, BorderLayout.CENTER);
 
         JPanel buttons = new JPanel(new GridLayout(1, 2, 10, 0));
-        JButton login = new JButton("로그인");
-        JButton cancel = new JButton("취소");
+        JButton login = new FlatButton("로그인");
+        JButton cancel = new FlatButton("취소");
+        primary(login);
         buttons.add(login);
         buttons.add(cancel);
         panel.add(buttons, BorderLayout.SOUTH);
@@ -626,7 +754,7 @@ public final class SocketDesktop extends JFrame {
         JTextField encoded = new JTextField();
         fields.add(encoded);
 
-        JButton choose = new JButton("사진 선택 (JPG/PNG)");
+        JButton choose = new FlatButton("사진 선택 (JPG/PNG)");
 
         choose.addActionListener(e -> {
             if (busy) return;
@@ -658,7 +786,7 @@ public final class SocketDesktop extends JFrame {
         JPanel photo = new JPanel(new BorderLayout());
         photo.add(choose);
 
-        JButton clear = new JButton("제거");
+        JButton clear = new FlatButton("제거");
         clear.addActionListener(e -> {
             if (!busy) {
                 encoded.setText("");
@@ -742,8 +870,8 @@ public final class SocketDesktop extends JFrame {
         }
         root.add(grid, BorderLayout.CENTER);
 
-        JButton saveBtn = new JButton("저장");
-        JButton cancelBtn = new JButton("취소");
+        JButton saveBtn = new FlatButton("저장");
+        JButton cancelBtn = new FlatButton("취소");
         JPanel btnPanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         btnPanel.add(cancelBtn);
         btnPanel.add(saveBtn);
@@ -821,7 +949,7 @@ public final class SocketDesktop extends JFrame {
         JLabel subtitle = new JLabel(name + "님 (" + roleName(role) + "), 회원 정보를 확인하고 관리할 수 있습니다.");
         subtitle.setForeground(new Color(105, 105, 105));
         JLabel headerIdBadge = new JLabel("아이디: 확인 중...");
-        headerIdBadge.setForeground(new Color(39, 112, 91));
+        headerIdBadge.setForeground(ACCENT);
         headerIdBadge.setFont(headerIdBadge.getFont().deriveFont(Font.BOLD, 13f));
         headingBox.add(title);
         headingBox.add(Box.createVerticalStrut(4));
@@ -829,7 +957,7 @@ public final class SocketDesktop extends JFrame {
         headingBox.add(Box.createVerticalStrut(4));
         headingBox.add(subtitle);
         header.add(headingBox, BorderLayout.WEST);
-        JButton exit = new JButton("나가기");
+        JButton exit = new FlatButton("나가기");
         exit.addActionListener(e -> dialog.dispose());
         header.add(exit, BorderLayout.EAST);
         root.add(header, BorderLayout.NORTH);
@@ -866,7 +994,7 @@ public final class SocketDesktop extends JFrame {
         infoGrid.add(Box.createGlue(), ig);
         infoView.add(new JScrollPane(infoGrid), BorderLayout.CENTER);
         JLabel infoStatus = new JLabel(" ");
-        JButton editInfo = new JButton("개인 정보 수정");
+        JButton editInfo = new FlatButton("개인 정보 수정");
         editInfo.setPreferredSize(new Dimension(150, 40));
         editInfo.setEnabled(false);
         JPanel infoBottom = new JPanel(new BorderLayout(8, 8));
@@ -912,9 +1040,9 @@ public final class SocketDesktop extends JFrame {
         editView.add(new JScrollPane(profileForm), BorderLayout.CENTER);
         JLabel passwordHint = new JLabel("비밀번호를 변경하지 않으려면 비밀번호 입력란을 비워 두세요.");
         passwordHint.setForeground(new Color(110, 110, 110));
-        JButton cancelEdit = new JButton("취소");
+        JButton cancelEdit = new FlatButton("취소");
         cancelEdit.setPreferredSize(new Dimension(100, 40));
-        JButton confirmEdit = new JButton("확인");
+        JButton confirmEdit = new FlatButton("확인");
         confirmEdit.setPreferredSize(new Dimension(100, 40));
         JPanel editButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         editButtons.add(cancelEdit);
@@ -1004,7 +1132,7 @@ public final class SocketDesktop extends JFrame {
             }
             String[] vals = supporterPage
                     ? new String[]{userName.getText().strip(), phone.getText().strip(), bio.getText().strip(), current, next, confirm,
-                            recipient.getText().strip(), recipientPhone.getText().strip(), postalCode.getText().strip(), baseAddress.getText().strip(), detailAddress.getText().strip()}
+                    recipient.getText().strip(), recipientPhone.getText().strip(), postalCode.getText().strip(), baseAddress.getText().strip(), detailAddress.getText().strip()}
                     : new String[]{userName.getText().strip(), phone.getText().strip(), bio.getText().strip(), current, next, confirm};
             if (supporterPage) {
                 boolean anyAddress = !(vals[6] + vals[7] + vals[8] + vals[9] + vals[10]).isEmpty();
@@ -1049,7 +1177,7 @@ public final class SocketDesktop extends JFrame {
         JPanel usageTop = new JPanel(new BorderLayout(8, 0));
         usageTop.add(myPageSectionTitle("이용내역"), BorderLayout.WEST);
         JComboBox<String> usageFilter = new JComboBox<>(new String[]{"전체 이용내역", "후원 내역", "좋아요 내역"});
-        JButton usageRefresh = new JButton("새로고침");
+        JButton usageRefresh = new FlatButton("새로고침");
         JPanel usageFilterBox = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         usageFilterBox.add(usageFilter);
         usageFilterBox.add(usageRefresh);
@@ -1087,9 +1215,9 @@ public final class SocketDesktop extends JFrame {
         usagePanel.add(new JScrollPane(usageTable), BorderLayout.CENTER);
 
         JLabel usageStatus = new JLabel(" ");
-        JButton usageOpenProject = new JButton("프로젝트 상세");
-        JButton usageCancelAction = new JButton("선택 취소");
-        JButton usageReviewAction = new JButton("리뷰 작성");
+        JButton usageOpenProject = new FlatButton("프로젝트 상세");
+        JButton usageCancelAction = new FlatButton("선택 취소");
+        JButton usageReviewAction = new FlatButton("리뷰 작성");
         usageOpenProject.setEnabled(false);
         usageCancelAction.setEnabled(false);
         usageReviewAction.setEnabled(false);
@@ -1250,14 +1378,14 @@ public final class SocketDesktop extends JFrame {
         };
         JTable historyTable = myPageTable(historyModel);
         historyPanel.add(new JScrollPane(historyTable), BorderLayout.CENTER);
-        JButton writeReview = new JButton("선택한 프로젝트 리뷰 작성");
+        JButton writeReview = new FlatButton("선택한 프로젝트 리뷰 작성");
         writeReview.setEnabled(false);
         historyTable.getSelectionModel().addListSelectionListener(e ->
-                {
-                    int row = historyTable.getSelectedRow();
-                    int col = historyModel.findColumn("review_allowed");
-                    writeReview.setEnabled(!e.getValueIsAdjusting() && row >= 0 && col >= 0 && "1".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), col))));
-                });
+        {
+            int row = historyTable.getSelectedRow();
+            int col = historyModel.findColumn("review_allowed");
+            writeReview.setEnabled(!e.getValueIsAdjusting() && row >= 0 && col >= 0 && "1".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), col))));
+        });
         writeReview.addActionListener(e -> {
             int selectedViewRow = historyTable.getSelectedRow();
             if (selectedViewRow < 0) return;
@@ -1270,7 +1398,7 @@ public final class SocketDesktop extends JFrame {
         JPanel historyBottom = new JPanel(new BorderLayout(8, 8));
         JLabel historyStatus = new JLabel(" ");
         historyBottom.add(historyStatus, BorderLayout.CENTER);
-        JButton cancelFunding = new JButton("후원 취소");
+        JButton cancelFunding = new FlatButton("후원 취소");
         cancelFunding.setEnabled(false);
         historyTable.getSelectionModel().addListSelectionListener(e -> {
             int row = historyTable.getSelectedRow();
@@ -1359,8 +1487,8 @@ public final class SocketDesktop extends JFrame {
             likeTable.getColumnModel().getColumn(i).setPreferredWidth(likeWidths[i]);
         likePanel.add(new JScrollPane(likeTable), BorderLayout.CENTER);
         JLabel likeStatus = new JLabel(" ");
-        JButton likeDetail = new JButton("상세 보기");
-        JButton likeCancel = new JButton("♡ 좋아요 취소");
+        JButton likeDetail = new FlatButton("상세 보기");
+        JButton likeCancel = new FlatButton("♡ 좋아요 취소");
         likeDetail.setEnabled(false);
         likeCancel.setEnabled(false);
         likeTable.getSelectionModel().addListSelectionListener(e -> {
@@ -1437,14 +1565,14 @@ public final class SocketDesktop extends JFrame {
 
         CardLayout contentCards = new CardLayout();
         JPanel content = new JPanel(contentCards);
-        content.setBorder(BorderFactory.createLineBorder(new Color(210, 214, 220)));
+        content.setBorder(BorderFactory.createLineBorder(new Color(215, 215, 215)));
         JPanel side = new JPanel();
         side.setLayout(new BoxLayout(side, BoxLayout.Y_AXIS));
         ButtonGroup sideGroup = new ButtonGroup();
         List<JToggleButton> sideButtons = new ArrayList<>();
         for (MyPageMenu menu : menus) {
             content.add(menu.view(), menu.title());
-            JToggleButton button = new JToggleButton(menu.title());
+            JToggleButton button = new FlatToggle(menu.title());
             button.setFont(button.getFont().deriveFont(Font.PLAIN, 15f));
             button.setFocusPainted(false);
             button.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -1501,7 +1629,7 @@ public final class SocketDesktop extends JFrame {
         table.setAutoCreateRowSorter(true);
         table.setFillsViewportHeight(true);
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        table.setGridColor(new Color(230, 233, 238));
+        table.setGridColor(new Color(229, 231, 235));
         table.setShowVerticalLines(false);
         table.setIntercellSpacing(new Dimension(0, 1));
         return table;
@@ -1557,8 +1685,8 @@ public final class SocketDesktop extends JFrame {
         content.setWrapStyleWord(true);
         JScrollPane contentScroll = new JScrollPane(content);
         contentScroll.setBorder(BorderFactory.createTitledBorder("리뷰 내용"));
-        JButton save = new JButton("리뷰 등록");
-        JButton cancel = new JButton("취소");
+        JButton save = new FlatButton("리뷰 등록");
+        JButton cancel = new FlatButton("취소");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttons.add(cancel); buttons.add(save);
         cancel.addActionListener(e -> reviewDialog.dispose());
@@ -1591,9 +1719,9 @@ public final class SocketDesktop extends JFrame {
 
     private JPanel infoCard(String title, String description) {
         JPanel card = new JPanel(new BorderLayout(0, 7));
-        card.setBackground(new Color(248, 250, 252));
+        card.setBackground(new Color(250, 250, 250));
         card.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(new Color(232, 236, 240)),
+                BorderFactory.createLineBorder(new Color(236, 236, 236)),
                 BorderFactory.createEmptyBorder(9, 13, 9, 13)));
         JLabel heading = new JLabel(title);
         heading.setFont(heading.getFont().deriveFont(Font.BOLD, 14f));
@@ -1605,7 +1733,7 @@ public final class SocketDesktop extends JFrame {
         body.setRows(1);
         body.setFocusable(false);
         body.setOpaque(false);
-        body.setForeground(new Color(100, 110, 120));
+        body.setForeground(new Color(110, 110, 110));
         body.setFont(body.getFont().deriveFont(12f));
         card.add(heading, BorderLayout.NORTH);
         card.add(body, BorderLayout.CENTER);
@@ -1662,7 +1790,7 @@ public final class SocketDesktop extends JFrame {
             }
             if (t == 9) row("신청 조건", new JLabel("리워드 2개 이상 · 수량 한정 1개 이상"));
             submit.setText(t == 7 ? "수정 저장" : t == 8 ? "리워드 등록" : t == 9 ? "승인 신청" : "조회");
-            JButton reload = new JButton("프로젝트 목록 새로고침");
+            JButton reload = new FlatButton("프로젝트 목록 새로고침");
             reload.addActionListener(e -> loadMakerProjects(choices));
             row("목록 관리", reload);
             javax.swing.Timer loader = new javax.swing.Timer(100, null);
@@ -1685,17 +1813,17 @@ public final class SocketDesktop extends JFrame {
         }
 
         if (t == 2) {
-            JButton choose = new JButton("대표 사진 선택 (JPG/PNG)");
+            JButton choose = new FlatButton("대표 사진 선택 (JPG/PNG)");
 
             JLabel imagePreview = new JLabel("선택한 대표 사진이 여기에 표시됩니다.", SwingConstants.CENTER);
             imagePreview.setName("projectImagePreview");
             imagePreview.setPreferredSize(new Dimension(240, 170));
             imagePreview.setMinimumSize(new Dimension(240, 170));
             imagePreview.setOpaque(true);
-            imagePreview.setBackground(new Color(248, 249, 251));
-            imagePreview.setForeground(new Color(110, 115, 125));
+            imagePreview.setBackground(new Color(249, 249, 249));
+            imagePreview.setForeground(new Color(117, 117, 117));
             imagePreview.setBorder(BorderFactory.createCompoundBorder(
-                    BorderFactory.createLineBorder(new Color(210, 215, 222)),
+                    BorderFactory.createLineBorder(new Color(216, 216, 216)),
                     BorderFactory.createEmptyBorder(6, 6, 6, 6)
             ));
 
@@ -1741,7 +1869,7 @@ public final class SocketDesktop extends JFrame {
         }
 
         if (t == 8) {
-            JButton more = new JButton("리워드 행 추가");
+            JButton more = new FlatButton("리워드 행 추가");
             more.addActionListener(e -> {
                 if (!busy) reward();
             });
@@ -2017,8 +2145,11 @@ public final class SocketDesktop extends JFrame {
                         out = new DataOutputStream(socket.getOutputStream());
                     }
 
+                    long started = System.nanoTime();
+                    System.out.printf("[CLIENT -> SERVER] TYPE=0x%04X CODE=0x0000 LENGTH=%d%n", t, body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
                     new Packet(t, Packet.REQUEST, body).write(out);
                     Packet p = Packet.read(in);
+                    if(p != null) System.out.printf("[SERVER -> CLIENT] TYPE=0x%04X CODE=0x%04X LENGTH=%d RESULT=%s TIME=%.2f ms%n", p.type(), p.code(), p.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length, p.code()==Packet.SUCCESS?"SUCCESS":"ERROR", (System.nanoTime()-started)/1e6);
 
                     if (p == null || p.type() != t) {
                         throw new IOException("서버 연결이 종료되었거나 응답 형식이 다릅니다.");
@@ -2027,6 +2158,7 @@ public final class SocketDesktop extends JFrame {
                     return p;
 
                 } catch (IOException e) {
+                    System.err.println("[CLIENT ERROR] " + e.getClass().getSimpleName());
                     disconnect();
                     throw e;
                 }
@@ -2051,6 +2183,7 @@ public final class SocketDesktop extends JFrame {
 
     private void refresh() {
         request(16, pending.isSelected() && role.equals("ADMIN") ? "pending" : "", p -> {
+            coverImages.clear();
             catalogModel.setRowCount(0);
 
             if (p.code() != Packet.SUCCESS) {
@@ -2086,6 +2219,7 @@ public final class SocketDesktop extends JFrame {
                 try {
                     ImageIcon image = new ImageIcon(java.util.Base64.getDecoder().decode(result.body()));
                     if (image.getIconWidth() > 0 && image.getIconHeight() > 0) {
+                        coverImages.put(projectId, scaled(image, 640, 420));
                         catalogModel.setValueAt(scaled(image, 126, 96), modelRow, 1);
                     }
                 } catch (IllegalArgumentException ignored) {}
@@ -2182,11 +2316,11 @@ public final class SocketDesktop extends JFrame {
             String[] project = blocks[0].split("\n", 2);
             String[] data = project.length == 2 ? project[1].split("\t", -1) : new String[0];
 
-            Color ink = new Color(35, 39, 42);
-            Color muted = new Color(112, 119, 125);
-            Color line = new Color(230, 233, 236);
-            Color soft = new Color(247, 248, 249);
-            Color accent = new Color(39, 112, 91);
+            Color ink = new Color(39, 39, 39);
+            Color muted = new Color(119, 119, 119);
+            Color line = new Color(233, 233, 233);
+            Color soft = new Color(248, 248, 248);
+            Color accent = ACCENT;
 
             Window owner = failureOwner instanceof Window w ? w : this;
             JDialog dialog = new JDialog(owner, "프로젝트 상세", Dialog.ModalityType.MODELESS);
@@ -2246,7 +2380,7 @@ public final class SocketDesktop extends JFrame {
 
             boolean supporter = "SUPPORTER".equals(role);
             boolean likeStateAvailable = data.length > 10 && ("1".equals(data[10]) || "0".equals(data[10]));
-            JButton likeButton = new JButton("♡ 좋아요");
+            JButton likeButton = new FlatButton("♡ 좋아요");
             final boolean[] liked = {likeStateAvailable && "1".equals(data[10])};
             likeButton.setAlignmentX(Component.LEFT_ALIGNMENT);
             likeButton.setForeground(Color.BLACK);
@@ -2258,7 +2392,7 @@ public final class SocketDesktop extends JFrame {
                 try { likeCount[0] = Integer.parseInt(data[11].trim()); } catch (NumberFormatException ignored) {}
             }
             JLabel likeCountLabel = new JLabel("♥ " + likeCount[0] + "명");
-            likeCountLabel.setForeground(new Color(214, 51, 108));
+            likeCountLabel.setForeground(new Color(65, 65, 65));
             likeCountLabel.setFont(likeCountLabel.getFont().deriveFont(Font.BOLD, 15f));
             likeCountLabel.setToolTipText("이 프로젝트가 받은 좋아요 수");
 
@@ -2316,7 +2450,7 @@ public final class SocketDesktop extends JFrame {
                 tags.setBackground(Color.WHITE);
                 tags.setAlignmentX(Component.LEFT_ALIGNMENT);
                 tags.add(infoChip(data[2], soft, ink));
-                tags.add(infoChip(data[7], new Color(235, 245, 240), accent));
+                tags.add(infoChip(data[7], new Color(245, 245, 245), accent));
                 summary.add(tags);
                 summary.add(Box.createVerticalStrut(15));
 
@@ -2361,7 +2495,7 @@ public final class SocketDesktop extends JFrame {
                 progress.setValue(scaled);
                 progress.setStringPainted(false);
                 progress.setForeground(accent);
-                progress.setBackground(new Color(235, 238, 240));
+                progress.setBackground(new Color(238, 238, 238));
                 progress.setBorderPainted(false);
                 progress.setPreferredSize(new Dimension(600, 13));
                 progress.setMaximumSize(new Dimension(Integer.MAX_VALUE, 13));
@@ -2401,7 +2535,7 @@ public final class SocketDesktop extends JFrame {
                 description.setLineWrap(true);
                 description.setWrapStyleWord(true);
                 description.setFont(description.getFont().deriveFont(15f));
-                description.setForeground(new Color(85, 91, 96));
+                description.setForeground(new Color(91, 91, 91));
                 description.setBackground(Color.WHITE);
                 description.setBorder(BorderFactory.createEmptyBorder(2, 0, 2, 0));
                 description.setRows(3);
@@ -2423,7 +2557,7 @@ public final class SocketDesktop extends JFrame {
             shippingLabel.setForeground(ink);
             shippingLabel.setFont(shippingLabel.getFont().deriveFont(13f));
 
-            JButton editAddressBtn = new JButton("주소지 설정/수정");
+            JButton editAddressBtn = new FlatButton("주소지 설정/수정");
             shippingBanner.add(shippingLabel, BorderLayout.CENTER);
             shippingBanner.add(editAddressBtn, BorderLayout.EAST);
 
@@ -2549,7 +2683,8 @@ public final class SocketDesktop extends JFrame {
                         String rewardId = r[0].trim();
                         boolean alreadyBacked = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
 
-                        JButton fundButton = new JButton(alreadyBacked ? "추가 후원하기" : "이 리워드 후원하기");
+                        JButton fundButton = new FlatButton(alreadyBacked ? "추가 후원하기" : "이 리워드 후원하기");
+                        primary(fundButton);
                         fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
                         fundButton.setToolTipText(
                                 role.isEmpty() ? "후원하려면 먼저 로그인하세요."
@@ -2737,12 +2872,12 @@ public final class SocketDesktop extends JFrame {
 
             if ("ADMIN".equals(role)) {
                 JPanel adminActions = new JPanel(new FlowLayout(FlowLayout.RIGHT));
-                JButton funding = new JButton("펀딩 현황");
+                JButton funding = new FlatButton("펀딩 현황");
                 funding.addActionListener(e -> openAdminFundingDialog(id, dialog));
                 adminActions.add(funding);
                 if (data.length > 7 && "대기".equals(data[7])) {
-                    JButton approveButton = new JButton("승인");
-                    JButton rejectButton = new JButton("거절");
+                    JButton approveButton = new FlatButton("승인");
+                    JButton rejectButton = new FlatButton("거절");
                     approveButton.addActionListener(e -> submitAdminReview(dialog, id, "승인"));
                     rejectButton.addActionListener(e -> submitAdminReview(dialog, id, "거절"));
                     adminActions.add(approveButton);
@@ -2908,7 +3043,7 @@ public final class SocketDesktop extends JFrame {
         card.add(Box.createVerticalStrut(5));
 
         JLabel body = new JLabel("<html><div style='width:560px'>" + escapeHtml(content) + "</div></html>");
-        body.setForeground(new Color(85, 91, 96));
+        body.setForeground(new Color(91, 91, 91));
         body.setFont(body.getFont().deriveFont(14f));
         body.setAlignmentX(Component.LEFT_ALIGNMENT);
         card.add(body);
