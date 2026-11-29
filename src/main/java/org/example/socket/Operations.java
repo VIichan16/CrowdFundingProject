@@ -38,6 +38,38 @@ final class Operations {
         var start=LocalDate.parse(f[offset+4]);var end=LocalDate.parse(f[offset+5]);require(!end.isBefore(start),INVALID_INPUT,"종료일이 시작일보다 빠릅니다.");
         return new Object[]{text(f[offset]),text(f[offset+1]),f[offset+2],money(f[offset+3]),Date.valueOf(start),Date.valueOf(end)};
     }
+    // ▼▼▼ [프로젝트 상태 자동 전환 시작] ▼▼▼
+    /**
+     * 종료일이 지난 '진행중' 프로젝트를 모금액에 따라 '성공' 또는 '실패'로 바꾼다.
+     * 요청을 처리하기 전에 매번 호출한다. 바꿀 프로젝트가 없으면 조회 1번으로 끝난다.
+     *
+     * 동시성: 후원(TYPE 4)·후원 취소(TYPE 22)와 같은 순서로 project 행을 먼저 FOR UPDATE로 잠근다.
+     * 마감 직전에 들어온 후원이 커밋될 때까지 기다린 뒤 모금액을 계산하므로 방금 들어온 후원도 판정에 포함된다.
+     * funding 행은 잠그지 않고 읽기만 하므로 후원 INSERT와 교착 상태가 생기지 않는다.
+     * 프로젝트마다 짧은 트랜잭션으로 처리하고, 실패해도 원래 요청은 그대로 진행한다. (다음 요청에서 다시 시도)
+     */
+    static void closeExpiredProjects(){
+        try(var c=DBConnection.getConnection()){
+            var expired=new java.util.ArrayList<Integer>();
+            try(var p=stmt(c,"SELECT project_id FROM project WHERE project_status='진행중' AND end_date<CURRENT_DATE");var r=p.executeQuery()){
+                while(r.next())expired.add(r.getInt(1));
+            }
+            for(int id:expired){
+                c.setAutoCommit(false);
+                try{
+                    // 잠근 뒤 조건을 다시 확인한다. 다른 요청이 먼저 처리했으면 건너뛴다.
+                    if(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status='진행중' AND end_date<CURRENT_DATE FOR UPDATE",id)){
+                        update(c,"UPDATE project SET project_status=CASE WHEN COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=? AND f.funding_status='후원완료'),0)>=target_amount THEN '성공' ELSE '실패' END WHERE project_id=?",id,id);
+                    }
+                    c.commit();
+                }catch(SQLException e){try{c.rollback();}catch(SQLException r){e.addSuppressed(r);}throw e;}
+                finally{c.setAutoCommit(true);}
+            }
+        }catch(SQLException|RuntimeException|ExceptionInInitializerError|NoClassDefFoundError e){
+            System.err.println("프로젝트 상태 자동 전환 실패(다음 요청에서 재시도): "+e.getClass().getSimpleName());
+        }
+    }
+    // ▲▲▲ [프로젝트 상태 자동 전환 끝] ▲▲▲
     static String run(int t,String[] f,LoginUser u)throws Exception{
         if(t==11){arity(f,4);
             // 회원가입 실패 원인을 그대로 알려 준다. (SocketServer는 IllegalArgumentException을 "입력값을 확인하세요."로 바꾸므로 여기서 변환)
@@ -50,6 +82,7 @@ final class Operations {
             boolean pending=f.length==1&&f[0].equals("pending");
             if(!pending)arity(f,0);
             if(pending)require(u!=null&&"ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
+            closeExpiredProjects();
             try(var c=DBConnection.getConnection()){
                 String q="SELECT p.project_id,p.project_name,p.category,p.project_status FROM project p WHERE ";
                 if(pending)return rows(c,q+"p.project_status='대기' AND (SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1) IN ('신청','재신청') ORDER BY p.project_id DESC");
@@ -59,6 +92,7 @@ final class Operations {
         // 프로젝트 상세 조회는 비로그인 사용자도 허용한다. (목록 조회와 동일하게 공개 상태만)
         if(t==3 && f.length==1 && u==null){
             int id=positive(f[0]);
+            closeExpiredProjects();
             try(var c=DBConnection.getConnection()){
                 require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),NOT_FOUND,"공개된 프로젝트가 아닙니다.");
                 String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=project.project_id AND f.funding_status='후원완료'),0)";
@@ -70,6 +104,7 @@ final class Operations {
         if(t==2||t==7||t==8||t==9||t==12)require("MAKER".equals(u.getRole()),PERMISSION_DENIED,"메이커 전용입니다.");
         if(t==4||t==5||t==6||t==10||t==20||t==21||t==22)require("SUPPORTER".equals(u.getRole()),PERMISSION_DENIED,"후원자 전용입니다.");
         if(t==13||t==14) require("ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
+        closeExpiredProjects(); // 로그인·권한 확인을 통과한 요청은 처리 전에 만료 프로젝트를 먼저 정리한다.
         try(var c=DBConnection.getConnection()){
             if(t==4){arity(f,3);int id=positive(f[0]),rid=positive(f[1]),qty=positive(f[2]);project(c,id,u,false,false);
                 require(exists(c,"SELECT 1 FROM reward WHERE project_id=? AND reward_id=?",id,rid),NOT_FOUND,"리워드 없음");
@@ -191,6 +226,8 @@ final class Operations {
                 if(action.equals("거절"))text(f[2]);
                 require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status='대기' FOR UPDATE",id),INVALID_STATE,"승인 대기 프로젝트가 아닙니다.");
                 String last=MakerService.findLastApprovalAction(c,id);require("신청".equals(last)||"재신청".equals(last),INVALID_STATE,"미신청 또는 이미 처리된 프로젝트입니다.");
+                // 종료일이 이미 지난 프로젝트는 승인할 수 없다. (거절 후 메이커가 기간을 고쳐 재신청)
+                if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND end_date>=CURRENT_DATE",id),INVALID_STATE,"종료일이 지난 프로젝트는 승인할 수 없습니다. 거절한 뒤 메이커가 기간을 수정해 다시 신청해야 합니다.");
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
             case 14:{if(f.length==0)return summary(c,"",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
