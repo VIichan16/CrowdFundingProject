@@ -378,11 +378,12 @@ public final class SocketDesktop extends JFrame {
             // ▼▼▼ [메이커 로그아웃 버튼 부제 추가 시작] ▼▼▼
             String logoutSubtitle = "MAKER".equals(role) ? "메이커 계정" : null;
             button("로그아웃", logoutSubtitle, () -> {
+                if (busy) return;
                 disconnect();
                 role = "";
                 name = "";
                 menu();
-                page(1);
+                page(0);
                 refresh();
             });
             // ▲▲▲ [메이커 로그아웃 버튼 부제 추가 끝] ▲▲▲
@@ -1286,7 +1287,12 @@ public final class SocketDesktop extends JFrame {
             mainSplit.setDividerSize(0);
             mainSplit.setEnabled(false);
             centerContent.add(mainSplit, BorderLayout.CENTER);
-            SwingUtilities.invokeLater(() -> mainSplit.setDividerLocation(.52));
+            SwingUtilities.invokeLater(() -> {
+                if (type == t && mainSplit.getParent() == centerContent) {
+                    mainSplit.setDividerLocation(.52);
+                    split.setDividerLocation(t == 11 ? 184 : 290);
+                }
+            });
             split.setEnabled(true);
             split.setDividerSize(8);
             split.setLeftComponent(new JScrollPane(form));
