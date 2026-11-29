@@ -1754,6 +1754,27 @@ public final class SocketDesktop extends JFrame {
         }
     }
 
+    private void loadExistingProjectImage(String projectId, JButton chooseBtn, JLabel preview) {
+        if (projectId == null || projectId.isBlank() || busy) return;
+        request(18, projectId, res -> {
+            if (type != 7 || projectImage != null) return;
+            if (res.code() == Packet.SUCCESS && res.body() != null && !res.body().isBlank()) {
+                try {
+                    ImageIcon icon = new ImageIcon(java.util.Base64.getDecoder().decode(res.body()));
+                    if (icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
+                        chooseBtn.setText("새 사진 선택 (기존 사진 유지 중)");
+                        preview.setText("");
+                        preview.setIcon(scaled(icon, 220, 150));
+                        return;
+                    }
+                } catch (IllegalArgumentException ignored) {}
+            }
+            chooseBtn.setText("대표 사진 선택/변경 (JPG/PNG)");
+            preview.setIcon(null);
+            preview.setText("등록된 대표 사진이 없습니다. 새 사진을 선택하세요.");
+        });
+    }
+
     private void page(int t) {
         type = t;
         projectImage = null;
@@ -1774,6 +1795,9 @@ public final class SocketDesktop extends JFrame {
         submit.setText(t == 1 ? "로그인" : t == 2 ? "프로젝트 등록" : t == 15 ? "개인정보 수정" : t == 3 || t == 10 || t == 12 || t == 14 ? "조회" : "실행");
         status.setText(" ");
 
+        JButton editChooseBtnRef = null;
+        JLabel editPreviewRef = null;
+
         if (t == 3) {
             field("조회 방식", new JComboBox<>(new String[]{"전체 목록", "프로젝트 ID", "제목", "카테고리", "상태"}));
             field("검색값 (전체 목록은 생략)", new JTextField());
@@ -1782,21 +1806,97 @@ public final class SocketDesktop extends JFrame {
             field("내 프로젝트 선택", choices);
             if (t == 7) {
                 for (int i = 1; i < FIELDS[7].length; i++) field(FIELDS[7][i], new JTextField());
+
+                JButton chooseEditImg = new FlatButton("대표 사진 선택/변경 (JPG/PNG)");
+                JButton resetEditImg = new FlatButton("변경 취소");
+                JPanel editImgControls = new JPanel(new BorderLayout(6, 0));
+                editImgControls.add(chooseEditImg, BorderLayout.CENTER);
+                editImgControls.add(resetEditImg, BorderLayout.EAST);
+
+                JLabel editImgPreview = new JLabel("프로젝트를 선택하면 대표 사진이 표시됩니다.", SwingConstants.CENTER);
+                editImgPreview.setName("projectImagePreview");
+                editImgPreview.setPreferredSize(new Dimension(240, 170));
+                editImgPreview.setMinimumSize(new Dimension(240, 170));
+                editImgPreview.setOpaque(true);
+                editImgPreview.setBackground(new Color(249, 249, 249));
+                editImgPreview.setForeground(new Color(117, 117, 117));
+                editImgPreview.setBorder(BorderFactory.createCompoundBorder(
+                        BorderFactory.createLineBorder(new Color(216, 216, 216)),
+                        BorderFactory.createEmptyBorder(6, 6, 6, 6)
+                ));
+
+                editChooseBtnRef = chooseEditImg;
+                editPreviewRef = editImgPreview;
+
+                final JButton fChoose = chooseEditImg;
+                final JLabel fPreview = editImgPreview;
+
+                chooseEditImg.addActionListener(e -> {
+                    if (busy) return;
+                    JFileChooser picker = new JFileChooser();
+                    picker.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter("JPG / PNG", "jpg", "jpeg", "png"));
+                    if (picker.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) return;
+                    try (var input = java.nio.file.Files.newInputStream(picker.getSelectedFile().toPath())) {
+                        byte[] bytes = input.readNBytes(10 * 1024 * 1024 + 1);
+                        if (bytes.length > 10 * 1024 * 1024) {
+                            throw new IOException("사진은 10 MiB 이하로 줄여 주세요.");
+                        }
+                        ImageIcon icon = new ImageIcon(bytes);
+                        if (icon.getIconWidth() <= 0 || icon.getIconHeight() <= 0) {
+                            throw new IOException("사진 파일을 읽을 수 없습니다.");
+                        }
+                        projectImage = java.util.Base64.getEncoder().encodeToString(bytes);
+                        fChoose.setText(picker.getSelectedFile().getName() + " (교체 예정)");
+                        fPreview.setText("");
+                        fPreview.setIcon(scaled(icon, 220, 150));
+                        status.setText("새 대표 사진이 선택되었습니다. [수정 저장]을 누르면 반영됩니다.");
+                    } catch (IOException ex) {
+                        JOptionPane.showMessageDialog(this, ex.getMessage(), "사진 첨부 실패", JOptionPane.ERROR_MESSAGE);
+                    }
+                });
+
+                resetEditImg.addActionListener(e -> {
+                    if (busy) return;
+                    projectImage = null;
+                    Object sel = choices.getSelectedItem();
+                    if (sel instanceof MakerProject mp) {
+                        loadExistingProjectImage(mp.id(), fChoose, fPreview);
+                    } else {
+                        fChoose.setText("대표 사진 선택/변경 (JPG/PNG)");
+                        fPreview.setIcon(null);
+                        fPreview.setText("프로젝트를 선택하면 대표 사진이 표시됩니다.");
+                    }
+                    status.setText("대표 사진 변경을 취소했습니다.");
+                });
+
                 choices.addActionListener(e -> {
                     if (type != 7 || fields.size() < 7 || fields.get(0) != choices) return;
                     MakerProject selected = (MakerProject) choices.getSelectedItem();
                     for (int i = 1; i <= 6; i++) ((JTextField) fields.get(i)).setText(selected == null ? "" : selected.editFields()[i-1]);
+                    projectImage = null;
+                    if (selected != null) {
+                        loadExistingProjectImage(selected.id(), fChoose, fPreview);
+                    } else {
+                        fChoose.setText("대표 사진 선택/변경 (JPG/PNG)");
+                        fPreview.setIcon(null);
+                        fPreview.setText("프로젝트를 선택하면 대표 사진이 표시됩니다.");
+                    }
                 });
+
+                row("대표 사진 수정", editImgControls);
+                row("사진 미리보기", editImgPreview);
             }
             if (t == 9) row("신청 조건", new JLabel("리워드 2개 이상 · 수량 한정 1개 이상"));
             submit.setText(t == 7 ? "수정 저장" : t == 8 ? "리워드 등록" : t == 9 ? "승인 신청" : "조회");
             JButton reload = new FlatButton("프로젝트 목록 새로고침");
-            reload.addActionListener(e -> loadMakerProjects(choices));
+            final JButton fChooseForReload = editChooseBtnRef;
+            final JLabel fPreviewForReload = editPreviewRef;
+            reload.addActionListener(e -> loadMakerProjects(choices, fChooseForReload, fPreviewForReload));
             row("목록 관리", reload);
             javax.swing.Timer loader = new javax.swing.Timer(100, null);
             loader.addActionListener(e -> {
                 if (type != t || fields.isEmpty() || fields.get(0) != choices) { loader.stop(); return; }
-                if (!busy) { loader.stop(); loadMakerProjects(choices); }
+                if (!busy) { loader.stop(); loadMakerProjects(choices, fChooseForReload, fPreviewForReload); }
             });
             loader.start();
         } else if (t == 15) {
@@ -2039,6 +2139,10 @@ public final class SocketDesktop extends JFrame {
                 return;
             }
 
+            values.add(projectImage);
+        }
+
+        if (t == 7 && projectImage != null) {
             values.add(projectImage);
         }
 
@@ -3202,6 +3306,10 @@ public final class SocketDesktop extends JFrame {
     }
 
     private void loadMakerProjects(JComboBox<MakerProject> choices) {
+        loadMakerProjects(choices, null, null);
+    }
+
+    private void loadMakerProjects(JComboBox<MakerProject> choices, JButton chooseBtn, JLabel preview) {
         if (busy) { status.setText("요청 처리 중입니다. 목록 새로고침을 눌러 주세요."); return; }
         int pageType = type;
         request(12, "", p -> {
@@ -3217,7 +3325,12 @@ public final class SocketDesktop extends JFrame {
                 choices.addItem(new MakerProject(d[0], d[1], d[2], d[3], new String[]{d[1], d[2], d[4], d[5], d[6], d[7]}, d[8]));
             }
             status.setText(choices.getItemCount() == 0 ? "등록된 프로젝트가 없습니다." : "프로젝트 이름을 선택하세요.");
-            if (choices.getItemCount() == 0) JOptionPane.showMessageDialog(this, "등록된 프로젝트가 없거나 목록 응답 형식이 다릅니다. 서버 버전과 로그인 계정을 확인하세요.");
+            if (choices.getItemCount() == 0) {
+                JOptionPane.showMessageDialog(this, "등록된 프로젝트가 없거나 목록 응답 형식이 다릅니다. 서버 버전과 로그인 계정을 확인하세요.");
+            } else if (pageType == 7 && chooseBtn != null && preview != null) {
+                MakerProject first = (MakerProject) choices.getSelectedItem();
+                if (first != null) loadExistingProjectImage(first.id(), chooseBtn, preview);
+            }
         });
     }
 
