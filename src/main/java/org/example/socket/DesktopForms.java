@@ -19,6 +19,7 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopForms extends DesktopAccount {
+    private JRadioButton signupMaker;
     DesktopForms(int port) { super(port); }
     JPanel infoCard(String title, String description) {
         JPanel card = new JPanel(new BorderLayout(0, 7));
@@ -211,6 +212,25 @@ abstract class DesktopForms extends DesktopAccount {
             }
         }
 
+        if (t == 11) {
+            JRadioButton supporter = new JRadioButton("서포터 (후원자)", true);
+            JRadioButton maker = new JRadioButton("메이커 (창작자)");
+            supporter.setOpaque(false);
+            maker.setOpaque(false);
+            ButtonGroup group = new ButtonGroup();
+            group.add(supporter);
+            group.add(maker);
+            JPanel choices = new JPanel(new GridLayout(1, 2, 8, 0));
+            choices.setOpaque(false);
+            choices.add(supporter);
+            choices.add(maker);
+            signupMaker = maker;
+            row("회원 유형", choices);
+            Component roleRow = form.getComponent(form.getComponentCount() - 1);
+            form.setComponentZOrder(roleRow, 0);
+            submit.setText("회원가입");
+        }
+
         if (t == 2) {
             JButton choose = new FlatButton("대표 사진 선택 (JPG/PNG)");
 
@@ -358,6 +378,7 @@ abstract class DesktopForms extends DesktopAccount {
         var values = new ArrayList<String>();
 
         for (var c : fields) values.add(value(c));
+        if (t == 11) values.add(signupMaker.isSelected() ? "MAKER" : "SUPPORTER");
 
         if (t == 3) {
             String mode = values.get(0);

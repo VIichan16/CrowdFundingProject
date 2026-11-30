@@ -101,9 +101,12 @@ final class Operations {
     }
     // ▲▲▲ [N3 목록 필터·정렬 동적 쿼리 끝] ▲▲▲
     static String run(int t,String[] f,LoginUser u)throws Exception{
-        if(t==11){arity(f,4);
+        if(t==11){
+            require(f.length==4||f.length==5,FORMAT_ERROR,"필드 개수 오류");
+            String signupRole=f.length==5?f[4]:"SUPPORTER";
+            require("MAKER".equals(signupRole)||"SUPPORTER".equals(signupRole),INVALID_INPUT,"메이커 또는 서포터만 가입할 수 있습니다.");
             // 회원가입 실패 원인을 그대로 알려 준다. (SocketServer는 IllegalArgumentException을 "입력값을 확인하세요."로 바꾸므로 여기서 변환)
-            try{AuthService.register(f[0],f[1],f[2],f[3],"SUPPORTER");}
+            try{AuthService.register(f[0],f[1],f[2],f[3],signupRole);}
             catch(NumberFormatException e){throw e;}
             catch(IllegalArgumentException e){throw new Failure(INVALID_INPUT,e.getMessage()==null||e.getMessage().isBlank()?"입력값을 확인하세요.":e.getMessage());}
             catch(SQLIntegrityConstraintViolationException e){throw new Failure(INVALID_INPUT,"이미 사용 중인 아이디 또는 전화번호입니다.");}
