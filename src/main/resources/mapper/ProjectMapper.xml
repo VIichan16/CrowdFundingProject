@@ -1,0 +1,59 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+
+<mapper namespace="org.example.persistence.mapper.ProjectMapper">
+
+    <!--
+        [N3] 프로젝트 목록 필터링·정렬 (TYPE 16, 동적 쿼리)
+        - 공개 상태(진행중·성공·종료·실패) 또는 로그인한 메이커 본인 프로젝트만
+        - category / state / keyword 값이 비어 있으면 <if>, <choose>에 의해 조건이 SQL에서 빠진다
+        - state '마감'은 끝난 프로젝트(성공·실패·종료) 전체
+        - 정렬은 <choose>로 정해진 값만 고른다. (사용자 문자열을 ${}로 끼우지 않음 → SQL 인젝션 방지)
+        - 모금액(pledged_amount)은 '후원완료'만 더한다
+    -->
+    <select id="searchProjects" parameterType="org.example.persistence.DTO.ProjectFilterDTO"
+            resultType="java.util.LinkedHashMap">
+        SELECT p.project_id,
+               p.project_name,
+               p.category,
+               p.project_status,
+               p.target_amount,
+               p.end_date,
+               (SELECT COUNT(*) FROM project_like l WHERE l.project_id = p.project_id) AS like_count,
+               COALESCE((SELECT SUM(f.funding_amount) FROM funding f
+                         WHERE f.project_id = p.project_id AND f.funding_status = '후원완료'), 0) AS pledged_amount
+        FROM project p
+        <where>
+            (p.project_status IN ('진행중', '성공', '종료', '실패') OR p.maker_id = #{viewerId})
+            <if test="category != null and category != ''">
+                AND p.category = #{category}
+            </if>
+            <choose>
+                <when test="state == '마감'">
+                    AND p.project_status IN ('성공', '실패', '종료')
+                </when>
+                <when test="state != null and state != ''">
+                    AND p.project_status = #{state}
+                </when>
+            </choose>
+            <if test="keyword != null and keyword != ''">
+                AND p.project_name LIKE CONCAT('%', #{keyword}, '%')
+            </if>
+        </where>
+        ORDER BY
+        <choose>
+            <when test="sort == 'id_asc'">p.project_id ASC</when>
+            <when test="sort == 'name'">p.project_name ASC, p.project_id DESC</when>
+            <when test="sort == 'category'">p.category ASC, p.project_id DESC</when>
+            <when test="sort == 'status'">p.project_status ASC, p.project_id DESC</when>
+            <when test="sort == 'amount'">pledged_amount DESC, p.project_id DESC</when>
+            <!-- 마감임박: 진행중을 먼저, 그 안에서 종료일이 가까운 순. 끝난 프로젝트는 뒤로 -->
+            <when test="sort == 'deadline'">CASE WHEN p.project_status = '진행중' THEN 0 ELSE 1 END, p.end_date ASC, p.project_id DESC</when>
+            <when test="sort == 'like'">like_count DESC, p.project_id DESC</when>
+            <otherwise>p.project_id DESC</otherwise>
+        </choose>
+        LIMIT 100
+    </select>
+</mapper>

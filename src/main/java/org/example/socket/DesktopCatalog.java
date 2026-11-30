@@ -43,6 +43,7 @@ abstract class DesktopCatalog extends DesktopFrame {
                 String category=String.valueOf(catalogModel.getValueAt(row,3));
                 String state=String.valueOf(catalogModel.getValueAt(row,4));
                 String amount=String.valueOf(catalogModel.getValueAt(row,5));
+                String pledged=String.valueOf(catalogModel.getValueAt(row,8));
                 String deadline=String.valueOf(catalogModel.getValueAt(row,6));
                 String likes=String.valueOf(catalogModel.getValueAt(row,7));
                 JPanel card=new JPanel(new BorderLayout(0,10)); card.setBackground(Color.WHITE);
@@ -55,7 +56,8 @@ abstract class DesktopCatalog extends DesktopFrame {
                 JLabel tag=new JLabel(category+"  ·  "+state);tag.setForeground(ACCENT);
                 JLabel name=new JLabel("<html><div style='width:"+Math.max(110,photoWidth-8)+"px'>"+escapeHtml(title)+"</div></html>");name.setFont(name.getFont().deriveFont(Font.BOLD,17f));name.setForeground(INK);
                 try {amount=java.text.NumberFormat.getIntegerInstance(java.util.Locale.KOREA).format(new java.math.BigDecimal(amount.replace(",","")));}catch(Exception ignored){}
-                JLabel money=new JLabel("목표 "+amount+"원");money.setForeground(ACCENT);money.setFont(money.getFont().deriveFont(Font.BOLD,16f));
+                try {pledged=java.text.NumberFormat.getIntegerInstance(java.util.Locale.KOREA).format(new java.math.BigDecimal(pledged.replace(",","")));}catch(Exception ignored){pledged="0";}
+                JLabel money=new JLabel("모금 "+pledged+"원 / 목표 "+amount+"원");money.setForeground(ACCENT);money.setFont(money.getFont().deriveFont(Font.BOLD,16f));
                 JLabel foot=new JLabel("마감 "+deadline+"  ·  ♡ "+likes);foot.setForeground(new Color(115, 115, 115));foot.setFont(foot.getFont().deriveFont(12f));
                 meta.add(tag);meta.add(Box.createVerticalStrut(5));meta.add(name);meta.add(Box.createVerticalStrut(8));meta.add(money);meta.add(Box.createVerticalStrut(5));meta.add(foot);card.add(meta,BorderLayout.CENTER);
                 JButton open=new FlatButton("프로젝트 보기");open.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -77,66 +79,67 @@ abstract class DesktopCatalog extends DesktopFrame {
         if(c instanceof Container parent) for(Component child:parent.getComponents())bindCardClick(child,excluded,action);
     }
 
+    // ▼▼▼ [N3 목록 필터·정렬을 서버(MyBatis 동적 쿼리)로 시작] ▼▼▼
+    // 콤보·검색어·칩이 바뀌면 화면에서 거르지 않고 조건을 TYPE 16으로 서버에 보낸다.
+    // 서버가 WHERE·ORDER BY로 처리한 결과를 받은 순서 그대로 보여 준다.
+    private static final String[] SORT_TOKENS = {"id_asc", "id_desc", "name", "category", "status", "amount", "deadline", "like"};
+    private final LinkedHashSet<String> knownCategories = new LinkedHashSet<>();
+    private boolean syncingFilters;
+    private javax.swing.Timer catalogQueryTimer;
+
+    /** 현재 콤보·검색어로 TYPE 16 요청 본문(카테고리 | 상태 | 검색어 | 정렬)을 만든다. */
+    String catalogQuery() {
+        String category = String.valueOf(categoryFilter.getSelectedItem());
+        if (category.equals("전체 카테고리") || category.equals("null")) category = "";
+        String state = String.valueOf(statusFilter.getSelectedItem());
+        if (state.equals("전체 상태") || state.equals("null")) state = "";
+        else if (state.startsWith("마감")) state = "마감";
+        String keyword = keywordFilter.getText().replaceAll("[\\t\\r\\n]", " ").trim();
+        if (keyword.length() > 100) keyword = keyword.substring(0, 100);
+        int index = sortOption.getSelectedIndex();
+        String sort = index >= 0 && index < SORT_TOKENS.length ? SORT_TOKENS[index] : "id_asc";
+        return String.join("\t", category, state, keyword, sort);
+    }
+
+    /** 조건이 바뀌면 잠깐 기다렸다가 한 번만 서버에 다시 요청한다. (연속 입력·칩 클릭을 한 요청으로 묶음) */
+    void scheduleCatalogQuery() {
+        if (syncingFilters) return;
+        if (catalogQueryTimer == null) {
+            catalogQueryTimer = new javax.swing.Timer(300, e -> {
+                if (busy) { catalogQueryTimer.restart(); return; } // 다른 요청 중이면 끝난 뒤 다시 시도
+                refresh();
+            });
+            catalogQueryTimer.setRepeats(false);
+        }
+        catalogQueryTimer.restart();
+    }
+
+    /** 카테고리 목록은 지금까지 받은 카테고리를 모두 유지한다. (식품만 걸러도 가전을 다시 고를 수 있게) */
     void syncCategoryFilterOptions() {
-        String current = String.valueOf(categoryFilter.getSelectedItem());
-        LinkedHashSet<String> categories = new LinkedHashSet<>();
-        categories.add("전체 카테고리");
         for (int r = 0; r < catalogModel.getRowCount(); r++) {
             String cat = String.valueOf(catalogModel.getValueAt(r, 3)).trim();
-            if (!cat.isEmpty()) categories.add(cat);
+            if (!cat.isEmpty()) knownCategories.add(cat);
         }
-        categoryModel.removeAllElements();
-        for (String cat : categories) {
-            categoryModel.addElement(cat);
-        }
-        if (categories.contains(current)) {
-            categoryFilter.setSelectedItem(current);
-        } else {
-            categoryFilter.setSelectedIndex(0);
+        String current = String.valueOf(categoryFilter.getSelectedItem());
+        syncingFilters = true;
+        try {
+            categoryModel.removeAllElements();
+            categoryModel.addElement("전체 카테고리");
+            for (String cat : knownCategories) categoryModel.addElement(cat);
+            if (knownCategories.contains(current)) categoryFilter.setSelectedItem(current);
+            else categoryFilter.setSelectedIndex(0);
+        } finally {
+            syncingFilters = false;
         }
     }
 
+    /** 서버가 이미 걸러서 정렬한 순서를 그대로 쓴다. (화면 필터·정렬 없음) */
     void applyCatalogFilterAndSort() {
-        String selectedCategory = String.valueOf(categoryFilter.getSelectedItem());
-        String selectedStatus = String.valueOf(statusFilter.getSelectedItem());
-        String keyword = keywordFilter.getText().trim().toLowerCase(Locale.ROOT);
-
-        catalogSorter.setRowFilter(new RowFilter<DefaultTableModel, Integer>() {
-            @Override
-            public boolean include(Entry<? extends DefaultTableModel, ? extends Integer> entry) {
-                String title = entry.getStringValue(2).toLowerCase(Locale.ROOT);
-                String category = entry.getStringValue(3).trim();
-                String statusText = entry.getStringValue(4).trim();
-
-                if (!"전체 카테고리".equals(selectedCategory) && !selectedCategory.equals(category)) {
-                    return false;
-                }
-                if (!"전체 상태".equals(selectedStatus) && !selectedStatus.equals(statusText)) {
-                    return false;
-                }
-                if (!keyword.isEmpty() && !title.contains(keyword)) {
-                    return false;
-                }
-                return true;
-            }
-        });
-
-        int sortIdx = sortOption.getSelectedIndex();
-        List<RowSorter.SortKey> keys = new ArrayList<>();
-        switch (sortIdx) {
-            case 1 -> keys.add(new RowSorter.SortKey(0, SortOrder.DESCENDING));
-            case 2 -> keys.add(new RowSorter.SortKey(2, SortOrder.ASCENDING));
-            case 3 -> keys.add(new RowSorter.SortKey(3, SortOrder.ASCENDING));
-            case 4 -> keys.add(new RowSorter.SortKey(4, SortOrder.ASCENDING));
-            case 5 -> keys.add(new RowSorter.SortKey(5, SortOrder.DESCENDING));
-            case 6 -> keys.add(new RowSorter.SortKey(6, SortOrder.ASCENDING));
-            case 7 -> keys.add(new RowSorter.SortKey(7, SortOrder.DESCENDING));
-            default -> keys.add(new RowSorter.SortKey(0, SortOrder.ASCENDING));
-        }
-        catalogSorter.setSortKeys(keys);
-        catalogSorter.sort();
+        catalogSorter.setRowFilter(null);
+        catalogSorter.setSortKeys(null);
         queueProjectGrid();
     }
+    // ▲▲▲ [N3 목록 필터·정렬을 서버(MyBatis 동적 쿼리)로 끝] ▲▲▲
 
 }
 

@@ -70,6 +70,36 @@ final class Operations {
         }
     }
     // ▲▲▲ [프로젝트 상태 자동 전환 끝] ▲▲▲
+    // ▼▼▼ [N3 목록 필터·정렬 동적 쿼리 시작] ▼▼▼
+    // TYPE 16 요청 본문: 빈 본문(조건 없음) 또는 "카테고리 | 상태 | 검색어 | 정렬" 4칸. 빈 칸은 조건 없음.
+    // SQL은 resources/mapper/ProjectMapper.xml(MyBatis <where>·<if>·<choose>)이 조건에 따라 만든다.
+    static final java.util.Set<String> LIST_STATES=java.util.Set.of("","진행중","성공","실패","종료","대기","마감");
+    static final java.util.Set<String> LIST_SORTS=java.util.Set.of("","id_asc","id_desc","name","category","status","amount","deadline","like");
+    static final String[] LIST_COLUMNS={"project_id","project_name","category","project_status","target_amount","end_date","like_count","pledged_amount"};
+    static String searchProjects(String[] f,LoginUser u)throws Failure{
+        String category=f.length==4?f[0].trim():"",state=f.length==4?f[1].trim():"",keyword=f.length==4?f[2].trim():"",sort=f.length==4?f[3].trim():"";
+        require(category.length()<=50,INVALID_INPUT,"카테고리는 50자 이하로 입력하세요.");
+        require(keyword.length()<=100,INVALID_INPUT,"검색어는 100자 이하로 입력하세요.");
+        require(LIST_STATES.contains(state),INVALID_INPUT,"상태 조건 오류");
+        require(LIST_SORTS.contains(sort),INVALID_INPUT,"정렬 조건 오류");
+        var filter=new org.example.persistence.DTO.ProjectFilterDTO(u==null?-1:u.getId(),category,state,keyword,sort);
+        java.util.List<java.util.Map<String,Object>> list;
+        try(var session=org.example.persistence.MyBatisConnectionFactory.openSession()){
+            list=session.getMapper(org.example.persistence.mapper.ProjectMapper.class).searchProjects(filter);
+        }
+        var b=new StringBuilder(String.join("\t",LIST_COLUMNS));
+        for(var row:list){
+            b.append('\n');
+            for(int i=0;i<LIST_COLUMNS.length;i++){
+                if(i>0)b.append('\t');
+                Object v=row.get(LIST_COLUMNS[i]);
+                String text=v==null?"":v instanceof BigDecimal d?d.toPlainString():v.toString();
+                b.append(text.replace("\\","\\\\").replace("\t","\\t").replace("\r","\\r").replace("\n","\\n"));
+            }
+        }
+        return b.toString();
+    }
+    // ▲▲▲ [N3 목록 필터·정렬 동적 쿼리 끝] ▲▲▲
     static String run(int t,String[] f,LoginUser u)throws Exception{
         if(t==11){arity(f,4);
             // 회원가입 실패 원인을 그대로 알려 준다. (SocketServer는 IllegalArgumentException을 "입력값을 확인하세요."로 바꾸므로 여기서 변환)
@@ -80,15 +110,15 @@ final class Operations {
             return "회원가입 완료";}
         if(t==16){
             boolean pending=f.length==1&&f[0].equals("pending");
-            if(!pending)arity(f,0);
             if(pending)require(u!=null&&"ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
+            else require(f.length==0||f.length==4,FORMAT_ERROR,"필드 개수 오류");
             closeExpiredProjects();
-            try(var c=DBConnection.getConnection()){
-                String q="SELECT p.project_id,p.project_name,p.category,p.project_status FROM project p WHERE ";
-                if(pending)return rows(c,q+"p.project_status='대기' AND (SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1) IN ('신청','재신청') ORDER BY p.project_id DESC");
-                q=q.replace("p.project_status FROM", "p.project_status,p.target_amount,p.end_date,(SELECT COUNT(*) FROM project_like l WHERE l.project_id=p.project_id) AS like_count FROM");
-                return rows(c,q+"p.project_status IN ('진행중','성공','종료','실패') OR p.maker_id=? ORDER BY p.project_id DESC LIMIT 100",u==null?-1:u.getId());
+            if(pending){
+                try(var c=DBConnection.getConnection()){
+                    return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status FROM project p WHERE p.project_status='대기' AND (SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1) IN ('신청','재신청') ORDER BY p.project_id DESC");
+                }
             }
+            return searchProjects(f,u);
         }
         // 프로젝트 상세 조회는 비로그인 사용자도 허용한다. (목록 조회와 동일하게 공개 상태만)
         if(t==3 && f.length==1 && u==null){

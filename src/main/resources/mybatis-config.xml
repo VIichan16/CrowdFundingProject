@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE configuration
+        PUBLIC "-//mybatis.org//DTD Config 3.0//EN"
+        "https://mybatis.org/dtd/mybatis-3-config.dtd">
+<!--
+    [N3] MyBatis 설정. DB 접속 정보는 기존 db.properties를 그대로 쓴다.
+    (MyBatisConnectionFactory가 db.properties를 읽어 넘겨 준다)
+-->
+<configuration>
+    <settings>
+        <!-- 값이 NULL인 열도 결과 Map에 넣는다. (빠지면 TSV 칸이 밀림) -->
+        <setting name="callSettersOnNulls" value="true"/>
+        <!-- 검사 시연용: 아래 주석을 풀면 서버 콘솔에 MyBatis가 만든 실제 SQL(==> Preparing: ...)이 찍힌다. -->
+        <!-- <setting name="logImpl" value="STDOUT_LOGGING"/> -->
+    </settings>
+
+    <environments default="crowdfunding">
+        <environment id="crowdfunding">
+            <transactionManager type="JDBC"/>
+            <dataSource type="POOLED">
+                <property name="driver" value="${DRIVER_CLASS}"/>
+                <property name="url" value="${DB_CONNECTION_URL}"/>
+                <property name="username" value="${DB_USER}"/>
+                <property name="password" value="${DB_PWD}"/>
+            </dataSource>
+        </environment>
+    </environments>
+
+    <mappers>
+        <mapper resource="mapper/ProjectMapper.xml"/>
+    </mappers>
+</configuration>

@@ -159,7 +159,7 @@ GUI 클라이언트는 별도의 통신 프로토콜을 사용하지 않고 기�
 | Network Communication | TCP Socket |
 | GUI | Java Swing |
 | Database | MySQL |
-| Database Connectivity | JDBC |
+| Database Connectivity | JDBC, MyBatis (프로젝트 목록 필터·정렬 동적 쿼리) |
 | Data Transmission | DataInputStream / DataOutputStream |
 | Concurrency | Java ThreadPoolExecutor |
 | Build Tool | Gradle |

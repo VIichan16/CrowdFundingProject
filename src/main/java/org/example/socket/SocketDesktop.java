@@ -177,7 +177,7 @@ public final class SocketDesktop extends DesktopMaker {
             }
         }));
 
-        for (int c = 7; c >= 5; c--) catalog.removeColumn(catalog.getColumnModel().getColumn(c));
+        for (int c = 8; c >= 5; c--) catalog.removeColumn(catalog.getColumnModel().getColumn(c));
         catalogSorter.setComparator(5, DesktopFrame::compareNumeric);
         catalogSorter.setComparator(7, DesktopFrame::compareNumeric);
         catalog.setRowHeight(38);
@@ -210,14 +210,15 @@ public final class SocketDesktop extends DesktopMaker {
             }
         });
 
-        ActionListener filterAction = e -> applyCatalogFilterAndSort();
+        // [N3] 조건이 바뀌면 서버에 다시 요청한다. (필터·정렬은 서버 MyBatis 동적 쿼리)
+        ActionListener filterAction = e -> scheduleCatalogQuery();
         categoryFilter.addActionListener(filterAction);
         statusFilter.addActionListener(filterAction);
         sortOption.addActionListener(filterAction);
         keywordFilter.getDocument().addDocumentListener(new DocumentListener() {
-            @Override public void insertUpdate(DocumentEvent e) { applyCatalogFilterAndSort(); }
-            @Override public void removeUpdate(DocumentEvent e) { applyCatalogFilterAndSort(); }
-            @Override public void changedUpdate(DocumentEvent e) { applyCatalogFilterAndSort(); }
+            @Override public void insertUpdate(DocumentEvent e) { scheduleCatalogQuery(); }
+            @Override public void removeUpdate(DocumentEvent e) { scheduleCatalogQuery(); }
+            @Override public void changedUpdate(DocumentEvent e) { scheduleCatalogQuery(); }
         });
 
         refreshBtn.addActionListener(e -> refresh());

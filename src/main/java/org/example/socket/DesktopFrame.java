@@ -24,7 +24,7 @@ abstract class DesktopFrame extends JFrame {
     final JButton submit = new FlatButton("실행");
     final ArrayList<JComponent> fields = new ArrayList<>();
     final DefaultTableModel catalogModel = new DefaultTableModel(
-            new String[]{"ID", "사진", "프로젝트", "카테고리", "상태", "모집금액", "마감일", "좋아요 수"}, 0
+            new String[]{"ID", "사진", "프로젝트", "카테고리", "상태", "목표금액", "마감일", "좋아요 수", "모금액"}, 0
     ) {
         @Override
         public boolean isCellEditable(int r, int c) {
@@ -36,11 +36,11 @@ abstract class DesktopFrame extends JFrame {
     final DefaultComboBoxModel<String> categoryModel = new DefaultComboBoxModel<>(new String[]{"전체 카테고리"});
     final JComboBox<String> categoryFilter = new JComboBox<>(categoryModel);
     final JComboBox<String> statusFilter = new JComboBox<>(
-            new String[]{"전체 상태", "진행중", "성공", "대기", "종료", "실패"}
+            new String[]{"전체 상태", "진행중", "마감(성공·실패)", "성공", "실패", "대기", "종료"}
     );
     final JTextField keywordFilter = new JTextField();
     final JComboBox<String> sortOption = new JComboBox<>(
-            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순", "목표금액 높은순", "마감임박순", "좋아요 많은순"}
+            new String[]{"기본순(번호순)", "번호 내림차순", "프로젝트명 가나다순", "카테고리순", "상태순", "모금액 높은순", "마감임박순", "좋아요 많은순"}
     );
 
     final JCheckBox pending = new JCheckBox("승인 대기만");
@@ -133,6 +133,8 @@ abstract class DesktopFrame extends JFrame {
     abstract void rebuildProjectGrid();
     abstract void syncCategoryFilterOptions();
     abstract void applyCatalogFilterAndSort();
+    abstract void scheduleCatalogQuery();
+    abstract String catalogQuery();
     abstract void openAdminCenter();
     abstract JPanel adminTable(JDialog dialog, int type, String[] columns);
     abstract void menu();

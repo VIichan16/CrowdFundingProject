@@ -12,6 +12,8 @@ repositories {
 
 dependencies {
     implementation 'com.mysql:mysql-connector-j:8.4.0'
+    // [N3] 프로젝트 목록 필터·정렬 동적 쿼리 (검사 요구: 동적 쿼리는 MyBatis)
+    implementation 'org.mybatis:mybatis:3.5.16'
 }
 
 application {

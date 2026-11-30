@@ -50,7 +50,8 @@ abstract class DesktopRequests extends DesktopForms {
     }
 
     void refresh() {
-        request(16, pending.isSelected() && role.equals("ADMIN") ? "pending" : "", p -> {
+        // [N3] 현재 필터·정렬 조건을 함께 보낸다. (서버 MyBatis 동적 쿼리)
+        request(16, pending.isSelected() && role.equals("ADMIN") ? "pending" : catalogQuery(), p -> {
             coverImages.clear();
             catalogModel.setRowCount(0);
 
@@ -66,7 +67,7 @@ abstract class DesktopRequests extends DesktopForms {
             for (int i = 1; i < lines.length; i++) {
                 String[] cells = lines[i].split("\t", -1);
                 if (cells.length >= 4) {
-                    catalogModel.addRow(new Object[]{cells[0], null, unescapeCell(cells[1]), unescapeCell(cells[2]), cells[3], cells.length > 4 ? cells[4] : "0", cells.length > 5 ? cells[5] : "", cells.length > 6 ? cells[6] : "0"});
+                    catalogModel.addRow(new Object[]{cells[0], null, unescapeCell(cells[1]), unescapeCell(cells[2]), cells[3], cells.length > 4 ? cells[4] : "0", cells.length > 5 ? cells[5] : "", cells.length > 6 ? cells[6] : "0", cells.length > 7 ? cells[7] : "0"});
                 }
             }
 

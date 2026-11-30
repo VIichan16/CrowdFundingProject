@@ -98,3 +98,12 @@ TYPE `0x0016` (22), 서포터 전용, 요청 본문 `funding_id`, 성공 응답 
   1. `avg_rating, review_count`: 평균 별점(소수 첫째 자리, 리뷰가 없으면 빈 값)과 리뷰 수.
   2. `작성자, 별점, 내용, 작성일`: 최신순 최대 50행. 작성자 이름은 첫 글자와 마지막 글자만 남기고 가운데를 `*`로 가린다. (예: `이서포터` → `이**터`)
 - 오류: 공개되지 않은 프로젝트는 `PERMISSION_DENIED`, 없는 프로젝트(로그인 시)는 `NOT_FOUND`.
+
+## 프로젝트 목록 필터·정렬 (0x0010, MyBatis 동적 쿼리)
+
+목록의 검색어·카테고리·상태·정렬은 화면이 아니라 서버에서 처리한다. SQL은 `src/main/resources/mapper/ProjectMapper.xml`의 `searchProjects`가 MyBatis `<where>`·`<if>`·`<choose>`로 조건에 따라 만든다.
+
+- 요청 본문: 빈 본문(조건 없음, 번호 내림차순) 또는 `카테고리 | 상태 | 검색어 | 정렬` 4칸. 빈 칸은 조건 없음. 관리자 전용 `pending`은 기존과 같다.
+- 상태: `진행중`, `성공`, `실패`, `종료`, `대기`(메이커 본인 것만 보임), `마감`(성공·실패·종료 전체)
+- 정렬: `id_asc`, `id_desc`, `name`, `category`, `status`, `amount`(모금액 높은순), `deadline`(진행중 먼저, 종료일 가까운 순), `like`(좋아요 많은순). 그 밖의 값은 `INVALID_INPUT`.
+- 응답 열: `project_id, project_name, category, project_status, target_amount, end_date, like_count, pledged_amount` (최대 100행). `pledged_amount`는 '후원완료' 금액 합계.
