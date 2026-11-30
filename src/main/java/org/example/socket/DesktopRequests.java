@@ -1,0 +1,100 @@
+package org.example.socket;
+
+import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableRowSorter;
+import java.awt.*;
+import java.awt.event.ActionListener;
+import java.io.*;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+
+import static org.example.socket.DesktopWidgets.*;
+import static org.example.socket.DesktopPages.*;
+
+abstract class DesktopRequests extends DesktopForms {
+    DesktopRequests(int port) { super(port); }
+    void request(int t, String body, java.util.function.Consumer<Packet> callback) {
+        if (busy) return;
+
+        busy = true;
+        submit.setEnabled(false);
+        status.setText("서버 응답을 기다리는 중…");
+
+        new SwingWorker<Packet, Void>() {
+            protected Packet doInBackground() throws Exception {
+                return connection.exchange(t, body);
+            }
+
+            protected void done() {
+                busy = false;
+                submit.setEnabled(true);
+
+                try {
+                    callback.accept(get());
+                } catch (Exception e) {
+                    role = "";
+                    name = "";
+                    menu();
+                    page(0);
+                    status.setText("연결 오류: 서버 실행 상태와 포트를 확인한 뒤 다시 시도하세요.");
+                }
+            }
+        }.execute();
+    }
+
+    void refresh() {
+        request(16, pending.isSelected() && role.equals("ADMIN") ? "pending" : "", p -> {
+            coverImages.clear();
+            catalogModel.setRowCount(0);
+
+            if (p.code() != Packet.SUCCESS) {
+                syncCategoryFilterOptions();
+                applyCatalogFilterAndSort();
+                status.setText(p.body());
+                return;
+            }
+
+            String[] lines = p.body().split("\n");
+
+            for (int i = 1; i < lines.length; i++) {
+                String[] cells = lines[i].split("\t", -1);
+                if (cells.length >= 4) {
+                    catalogModel.addRow(new Object[]{cells[0], null, unescapeCell(cells[1]), unescapeCell(cells[2]), cells[3], cells.length > 4 ? cells[4] : "0", cells.length > 5 ? cells[5] : "", cells.length > 6 ? cells[6] : "0"});
+                }
+            }
+
+            syncCategoryFilterOptions();
+            applyCatalogFilterAndSort();
+            status.setText("프로젝트 " + catalog.getRowCount() + "개 표시 (전체 " + catalogModel.getRowCount() + "개)");
+            if (type == 0 && catalog.getRowCount() > 0 && catalog.getSelectedRow() < 0) catalog.setRowSelectionInterval(0, 0);
+            updateHomePreview();
+            loadCatalogImages(0);
+        });
+    }
+
+    void loadCatalogImages(int modelRow) {
+        if (modelRow >= catalogModel.getRowCount()) return;
+        String projectId = String.valueOf(catalogModel.getValueAt(modelRow, 0));
+        request(18, projectId, result -> {
+            if (result.code() == Packet.SUCCESS) {
+                try {
+                    ImageIcon image = new ImageIcon(java.util.Base64.getDecoder().decode(result.body()));
+                    if (image.getIconWidth() > 0 && image.getIconHeight() > 0) {
+                        coverImages.put(projectId, scaled(image, 640, 420));
+                        catalogModel.setValueAt(scaled(image, 126, 96), modelRow, 1);
+                    }
+                } catch (IllegalArgumentException ignored) {}
+            }
+            loadCatalogImages(modelRow + 1);
+        });
+    }
+
+}
+

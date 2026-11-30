@@ -1,0 +1,126 @@
+package org.example.socket;
+
+import javax.swing.*;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.DefaultTableModel;
+import javax.swing.table.TableRowSorter;
+import java.awt.*;
+import java.awt.event.ActionListener;
+import java.io.*;
+import java.net.*;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+
+import static org.example.socket.DesktopWidgets.*;
+import static org.example.socket.DesktopPages.*;
+
+abstract class DesktopAdmin extends DesktopCatalog {
+    DesktopAdmin(int port) { super(port); }
+    void openAdminCenter() {
+        if (!"ADMIN".equals(role)) return;
+        if (busy) { status.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
+        JDialog dialog = new JDialog(this, "관리자 센터", true);
+        dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
+        JTabbedPane tabs = new JTabbedPane(JTabbedPane.LEFT);
+        tabs.addTab("회원 관리", adminTable(dialog, 24, new String[]{"회원 번호","아이디","이름","전화번호","권한","상태"}));
+        tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유","서포터 수"}));
+        tabs.addTab("승인 관리", adminTable(dialog, 16, new String[]{"번호","프로젝트","카테고리","상태"}));
+        JPanel adminRoot = new JPanel(new BorderLayout(0, 12));
+        adminRoot.setBackground(Color.WHITE);
+        adminRoot.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
+        JLabel adminTitle = new JLabel("ADMIN CENTER  /  운영 관리"); adminTitle.setFont(adminTitle.getFont().deriveFont(Font.BOLD, 25f)); adminTitle.setForeground(INK);
+        adminRoot.add(adminTitle, BorderLayout.NORTH); adminRoot.add(tabs, BorderLayout.CENTER);
+        dialog.setContentPane(adminRoot);
+        dialog.setSize(1120, 650);
+        dialog.setLocationRelativeTo(this);
+        dialog.setVisible(true);
+        if (!busy) refresh();
+    }
+
+    JPanel adminTable(JDialog dialog, int type, String[] columns) {
+        JPanel panel = new JPanel(new BorderLayout(12,12));
+        panel.setBackground(Color.WHITE);
+        panel.setBorder(BorderFactory.createEmptyBorder(22,22,22,22));
+        DefaultTableModel model = new DefaultTableModel(columns,0) {
+            public boolean isCellEditable(int r,int c){return false;}
+        };
+        JTable table = new JTable(model);
+        table.setRowHeight(36);
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        TableRowSorter<DefaultTableModel> sorter = new TableRowSorter<>(model);
+        table.setRowSorter(sorter);
+        sorter.setComparator(0, DesktopFrame::compareNumeric);
+        if (type == 14) for (int c : new int[]{4,5,6,9}) sorter.setComparator(c, DesktopFrame::compareNumeric);
+        JTextField search = new JTextField();
+        JLabel info = new JLabel("조회 버튼을 눌러주세요.");
+        Runnable load = () -> {
+            if (!"ADMIN".equals(role) || !dialog.isDisplayable()) return;
+            info.setText("조회 대기 중...");
+            whenIdle(() -> {
+                if (!dialog.isDisplayable() || !panel.isShowing() || !"ADMIN".equals(role)) return;
+                request(type,type==16?"pending":"",result -> {
+                    if(!dialog.isDisplayable()) return;
+                    if(result.code()!=Packet.SUCCESS){info.setText(result.body());return;}
+                    model.setRowCount(0);
+                    String[] lines=result.body().split("\n",-1);
+                    for(int i=1;i<lines.length;i++){
+                        String[] cells=lines[i].split("\t",-1);
+                        if(cells.length!=columns.length) continue;
+                        for(int j=0;j<cells.length;j++) cells[j]=unescapeCell(cells[j]);
+                        model.addRow(cells);
+                    }
+                    info.setText("조회 결과: "+model.getRowCount()+"건");
+                });
+            }, () -> info.setText("서버 처리 중입니다. 새로고침을 눌러주세요."));
+        };
+        JButton reload=new FlatButton("새로고침"); reload.addActionListener(e->load.run());
+        JPanel top=new JPanel(new BorderLayout(8,8));
+        JLabel title=new JLabel(type==24?"회원 관리":type==14?"펀딩 관리 (최근 50개)":"승인 대기 프로젝트");
+        title.setFont(new Font("SansSerif",Font.BOLD,24));
+        top.add(title,BorderLayout.NORTH); top.add(search,BorderLayout.CENTER); top.add(reload,BorderLayout.EAST);
+        search.setToolTipText("검색어 입력");
+        search.getDocument().addDocumentListener(new DocumentListener(){
+            private void filter(){sorter.setRowFilter(RowFilter.regexFilter("(?iu)"+java.util.regex.Pattern.quote(search.getText())));}
+            public void insertUpdate(DocumentEvent e){filter();} public void removeUpdate(DocumentEvent e){filter();} public void changedUpdate(DocumentEvent e){filter();}
+        });
+        JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));
+        String[] labels=type==24?new String[]{"상세 정보","이용 정지","정지 해제","강제 탈퇴"}:type==14?new String[]{"후원 상세"}:new String[]{"프로젝트 상세","승인","거절"};
+        for(String label:labels){
+            JButton b=new FlatButton(label); if(label.equals("강제 탈퇴") || label.equals("승인")) primary(b); actions.add(b);
+            b.addActionListener(e->{
+                if (!"ADMIN".equals(role)) return;
+                if (busy) { info.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
+                int view=table.getSelectedRow(); if(view<0){JOptionPane.showMessageDialog(dialog,"항목을 선택하세요.");return;}
+                int row=table.convertRowIndexToModel(view); String id=model.getValueAt(row,0).toString();
+                if(label.equals("후원 상세")){openAdminFundingDialog(id,dialog);return;}
+                if(label.equals("프로젝트 상세")){openProject(id,model.getValueAt(row,1).toString(),dialog);return;}
+                if(label.equals("상세 정보")){
+                    StringBuilder text=new StringBuilder(); for(int i=0;i<columns.length;i++)text.append(columns[i]).append(": ").append(model.getValueAt(row,i)).append("\n");
+                    JOptionPane.showMessageDialog(dialog,text.toString());return;
+                }
+                String body; int op;
+                if(type==24){
+                    if("ADMIN".equals(model.getValueAt(row,4)) || "WITHDRAWN".equals(model.getValueAt(row,5))){JOptionPane.showMessageDialog(dialog,"변경할 수 없는 회원입니다.");return;}
+                    String state=label.equals("이용 정지")?"SUSPENDED":label.equals("정지 해제")?"ACTIVE":"WITHDRAWN";
+                    body=id+"\t"+state;op=25;
+                }else{
+                    String reason="";
+                    if(label.equals("거절")){reason=JOptionPane.showInputDialog(dialog,"거절 사유");if(reason==null||reason.isBlank()||reason.matches("(?s).*[\\t\\r\\n].*"))return;}
+                    body=id+"\t"+label+"\t"+reason;op=13;
+                }
+                if(JOptionPane.showConfirmDialog(dialog,model.getValueAt(row,1)+" : "+label+" 처리하시겠습니까?","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
+                request(op,body,result->{JOptionPane.showMessageDialog(dialog,result.body());if(result.code()==Packet.SUCCESS && dialog.isDisplayable())load.run();});
+            });
+        }
+        JPanel bottom=new JPanel(new BorderLayout());bottom.add(info,BorderLayout.WEST);bottom.add(actions,BorderLayout.EAST);
+        panel.add(top,BorderLayout.NORTH);panel.add(ModernUi.scroll(table),BorderLayout.CENTER);panel.add(bottom,BorderLayout.SOUTH);
+        panel.addHierarchyListener(e->{if((e.getChangeFlags() & java.awt.event.HierarchyEvent.SHOWING_CHANGED)!=0 && panel.isShowing())SwingUtilities.invokeLater(load);});
+        return panel;
+    }
+
+}
+
