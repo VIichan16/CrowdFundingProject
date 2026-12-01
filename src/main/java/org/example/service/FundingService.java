@@ -87,7 +87,38 @@ public class FundingService {
                 );
             }
 
-            // 동일 리워드 추가 후원 허용을 위해 중복 신청 차단(duplicateSql) 로직 제거
+            // [14' 한 프로젝트 = 후원 1건] 이 프로젝트에 내 후원이 이미 있는지 확인한다.
+            // 위에서 프로젝트 행을 잠갔으므로 같은 서포터의 요청이 동시에 와도 하나씩 처리되어 행이 두 개 생기지 않는다.
+            // 같은 리워드면 기존 후원의 수량·금액을 늘리고(5번 UPDATE), 다른 리워드면 거절한다.
+            Long existingFundingId = null;
+            String mineSql = """
+                SELECT funding_id, reward_id
+                FROM funding
+                WHERE project_id = ?
+                  AND supporter_id = ?
+                  AND funding_status = '후원완료'
+                ORDER BY funding_id
+                LIMIT 1
+                FOR UPDATE
+                """;
+
+            try (PreparedStatement ps = conn.prepareStatement(mineSql)) {
+                ps.setInt(1, projectId);
+                ps.setLong(2, supporterId);
+
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next()) {
+                        long mineRewardId = rs.getLong("reward_id");
+                        if (rs.wasNull() || mineRewardId != rewardId) {
+                            throw new BusinessException(
+                                    "이미 이 프로젝트의 다른 리워드를 신청했습니다. "
+                                            + "리워드를 바꾸려면 후원을 취소한 뒤 다시 신청하세요."
+                            );
+                        }
+                        existingFundingId = rs.getLong("funding_id");
+                    }
+                }
+            }
 
             // [④ 서포터·배송지] 기본 배송지가 없으면 메이커가 보낼 곳을 알 수 없으므로 후원을 막는다.
             String addressSql = """
@@ -172,7 +203,32 @@ public class FundingService {
                 }
             }
 
-            // 5. 기본 배송지와 함께 펀딩 기록 저장
+            // 5-1. [14'] 같은 리워드를 이미 후원했으면 새 행을 만들지 않고 기존 후원의 수량과 금액을 늘린다.
+            //      후원일시와 배송지는 처음 신청한 값을 그대로 둔다.
+            if (existingFundingId != null) {
+                String addSql = """
+                    UPDATE funding
+                    SET quantity = quantity + ?,
+                        funding_amount = funding_amount + ?
+                    WHERE funding_id = ?
+                      AND funding_status = '후원완료'
+                    """;
+
+                try (PreparedStatement ps = conn.prepareStatement(addSql)) {
+                    ps.setInt(1, quantity);
+                    ps.setBigDecimal(2, amount);
+                    ps.setLong(3, existingFundingId);
+
+                    if (ps.executeUpdate() != 1) {
+                        throw new BusinessException("기존 후원에 수량을 추가하지 못했습니다.");
+                    }
+                }
+
+                conn.commit();
+                return amount;
+            }
+
+            // 5-2. 처음 후원이면 기본 배송지와 함께 펀딩 기록 저장
             String fundingSql = """
                 INSERT INTO funding
                 (

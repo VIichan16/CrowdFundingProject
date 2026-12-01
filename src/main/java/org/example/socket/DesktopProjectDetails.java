@@ -423,22 +423,28 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
                         rewardActions.setLayout(new BoxLayout(rewardActions, BoxLayout.Y_AXIS));
 
                         String rewardId = r[0].trim();
-                        boolean alreadyBacked = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
-
-                        JButton fundButton = new FlatButton(alreadyBacked ? "추가 후원하기" : "이 리워드 후원하기");
+                        JButton fundButton = new FlatButton("이 리워드 후원하기");
                         primary(fundButton);
-                        fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
-                        fundButton.setToolTipText(
-                                role.isEmpty() ? "후원하려면 먼저 로그인하세요."
-                                        : !"SUPPORTER".equals(role) ? "후원자 계정으로만 후원할 수 있습니다."
-                                        : alreadyBacked ? "이미 후원한 리워드에 추가로 후원합니다." : "선택한 리워드를 후원합니다."
-                        );
 
-                        refreshFundButtons.add(() -> {
-                            boolean nowBacked = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
-                            fundButton.setText(nowBacked ? "추가 후원하기" : "이 리워드 후원하기");
-                            fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
-                        });
+                        // [14' 한 프로젝트 = 후원 1건] 버튼 상태
+                        //  이 프로젝트를 후원 안 함 → 「이 리워드 후원하기」
+                        //  후원함 + 내가 고른 리워드 → 「추가 후원하기」 (서버가 기존 후원의 수량을 늘림)
+                        //  후원함 + 다른 리워드     → 「신청 불가」 비활성
+                        Runnable applyFundState = () -> {
+                            boolean projectBacked = backedProjectIds.contains(id.trim());
+                            boolean mine = projectBacked && backedRewardIds.contains(rewardId);
+                            boolean blocked = projectBacked && !mine;
+                            fundButton.setText(mine ? "추가 후원하기" : blocked ? "신청 불가" : "이 리워드 후원하기");
+                            fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]) && !blocked);
+                            fundButton.setToolTipText(
+                                    role.isEmpty() ? "후원하려면 먼저 로그인하세요."
+                                            : !"SUPPORTER".equals(role) ? "후원자 계정으로만 후원할 수 있습니다."
+                                            : blocked ? "이 프로젝트의 다른 리워드를 이미 신청했습니다. 바꾸려면 후원 취소 후 다시 신청하세요."
+                                            : mine ? "신청한 리워드의 수량을 늘립니다." : "선택한 리워드를 후원합니다."
+                            );
+                        };
+                        applyFundState.run();
+                        refreshFundButtons.add(applyFundState);
 
                         fundButton.addActionListener(ev -> {
                             if (!fundingOpen(currentProject[0])) { fundButton.setEnabled(false); return; }
@@ -460,10 +466,10 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
                             }
 
                             String currentAddrText = formatAddressSummary(supporterProfile[0]);
-                            boolean isAdditional = backedRewardIds.contains(rewardId) || backedProjectIds.contains(id.trim());
+                            boolean isAdditional = backedProjectIds.contains(id.trim()) && backedRewardIds.contains(rewardId);
                             String prompt = (currentAddrText.isEmpty() ? "" : "배송지: " + currentAddrText + "\n\n")
                                     + (isAdditional
-                                    ? "이미 후원하신 리워드입니다. 추가로 후원할 수량을 입력하세요."
+                                    ? "이미 후원하신 리워드입니다. 늘릴 수량을 입력하세요. (기존 후원의 수량이 늘어납니다)"
                                     : "후원 수량을 입력하세요.");
 
                             String quantityText = JOptionPane.showInputDialog(dialog, prompt, "1");
@@ -484,11 +490,12 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
 
                             fundButton.setEnabled(false);
                             request(4, id + "\t" + rewardId + "\t" + quantity, result -> {
-                                fundButton.setEnabled("SUPPORTER".equals(role) && fundingOpen(currentProject[0]));
                                 if (result.code() == Packet.SUCCESS) {
                                     backedRewardIds.add(rewardId);
                                     backedProjectIds.add(id.trim());
-                                    fundButton.setText("추가 후원하기");
+                                }
+                                for (Runnable refreshButton : refreshFundButtons) refreshButton.run(); // 다른 리워드 버튼도 「신청 불가」로 바꿈
+                                if (result.code() == Packet.SUCCESS) {
 
                                     JOptionPane.showMessageDialog(dialog,
                                             (isAdditional ? "추가 후원이 완료되었습니다." : "후원이 완료되었습니다.")
@@ -647,10 +654,13 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
                             if (!dialog.isDisplayable()) return;
                             if (historyRes.code() == Packet.SUCCESS && historyRes.body() != null && !historyRes.body().isBlank()) {
                                 String[] hLines = historyRes.body().split("\n", -1);
+                                // [14'] 내가 고른 리워드는 머리글 이름 "reward_id"로 칸을 찾아 읽는다.
+                                int rewardCol = java.util.Arrays.asList(hLines[0].split("\t", -1)).indexOf("reward_id");
                                 for (int idx = 1; idx < hLines.length; idx++) {
                                     if (hLines[idx].isBlank()) continue;
                                     String[] cols = hLines[idx].split("\t", -1);
                                     if (cols.length >= 7) backedProjectIds.add(cols[6].trim()); // project_id 열만 사용 (N1)
+                                    if (rewardCol >= 0 && cols.length > rewardCol) backedRewardIds.add(cols[rewardCol].trim());
                                 }
                                 for (Runnable r : refreshFundButtons) {
                                     r.run();
@@ -875,3 +885,4 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
     }
 
 }
+

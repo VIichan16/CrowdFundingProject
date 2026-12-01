@@ -292,14 +292,16 @@ final class Operations {
             case 10:{arity(f,0);return rows(c,"SELECT p.project_name AS 프로젝트명,r.reward_name AS 리워드명,f.quantity AS 후원수량,f.funding_amount AS 후원금액,f.funding_date AS 후원일시,f.funding_status AS 후원상태,p.project_id AS project_id,f.funding_id AS funding_id,CASE WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN 1 ELSE 0 END AS review_allowed,"
                     // [17 후원 내역] 맨 뒤 2칸 추가: 프로젝트 진행/마감, 리뷰 작성 여부. 0~8번 칸 순서는 그대로 둔다. (GUI 4곳이 칸 번호로 읽음)
                     +"CASE p.project_status WHEN '진행중' THEN '진행중' WHEN '성공' THEN '마감(성공)' WHEN '실패' THEN '마감(실패)' WHEN '종료' THEN '마감' ELSE p.project_status END AS 펀딩상태,"
-                    +"CASE WHEN EXISTS (SELECT 1 FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) THEN '작성 완료' WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN '작성 가능' ELSE '작성 불가' END AS 리뷰작성 "
+                    +"CASE WHEN EXISTS (SELECT 1 FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) THEN '작성 완료' WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN '작성 가능' ELSE '작성 불가' END AS 리뷰작성,"
+                    // [14'] 맨 뒤 11번 칸: 상세 화면이 "내가 고른 리워드"를 알아내는 데 쓴다. (화면에서는 숨김)
+                    +"f.reward_id AS reward_id "
                     +"FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
             case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
                 return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
-                        // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
-                        +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
-                        +"COALESCE(CONCAT('(',a.postal_code,') ',a.base_address,' ',a.detail_address),'배송지 미등록') AS shipping_address "
-                        +"FROM funding f JOIN users su ON su.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id LEFT JOIN shipping_address a ON a.address_id=f.address_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+                    // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
+                    +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
+                    +"COALESCE(CONCAT('(',a.postal_code,') ',a.base_address,' ',a.detail_address),'배송지 미등록') AS shipping_address "
+                    +"FROM funding f JOIN users su ON su.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id LEFT JOIN shipping_address a ON a.address_id=f.address_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
             case 13:{arity(f,3);int id=positive(f[0]);String action=f[1];require(action.equals("승인")||action.equals("거절"),INVALID_INPUT,"승인 또는 거절을 입력하세요.");
                 if(action.equals("거절"))text(f[2]);
                 require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status='대기' FOR UPDATE",id),INVALID_STATE,"승인 대기 프로젝트가 아닙니다.");
