@@ -650,12 +650,7 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
                                 for (int idx = 1; idx < hLines.length; idx++) {
                                     if (hLines[idx].isBlank()) continue;
                                     String[] cols = hLines[idx].split("\t", -1);
-                                    if (cols.length >= 1) backedProjectIds.add(cols[0].trim());
-                                    if (cols.length >= 2) backedRewardIds.add(cols[1].trim());
-                                    if (cols.length >= 7) {
-                                        backedProjectIds.add(cols[6].trim());
-                                        backedProjectIds.add(cols[cols.length - 1].trim());
-                                    }
+                                    if (cols.length >= 7) backedProjectIds.add(cols[6].trim()); // project_id 열만 사용 (N1)
                                 }
                                 for (Runnable r : refreshFundButtons) {
                                     r.run();
@@ -880,4 +875,3 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
     }
 
 }
-

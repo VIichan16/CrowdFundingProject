@@ -19,6 +19,15 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopResults extends DesktopProjectDetails {
+    /** [17 후원 내역] 이름이 일치하는 칸을 화면에서만 숨긴다. (모델에는 남아 있어 findColumn으로 값을 읽을 수 있음) */
+    private static void hideColumns(JTable table, DefaultTableModel model, String... names) {
+        for (String name : names) {
+            int modelIndex = model.findColumn(name);
+            if (modelIndex < 0) continue;
+            int viewIndex = table.convertColumnIndexToView(modelIndex);
+            if (viewIndex >= 0) table.removeColumn(table.getColumnModel().getColumn(viewIndex));
+        }
+    }
     DesktopResults(int port) { super(port); }
     void appendFundingHistory(String body) {
         output.add(new JSeparator());
@@ -55,6 +64,7 @@ abstract class DesktopResults extends DesktopProjectDetails {
             if (!lines[i].isBlank()) model.addRow(lines[i].split("\\t", -1));
         }
         JTable table = new JTable(model);
+        hideColumns(table, model, "project_id", "funding_id", "review_allowed"); // [17 후원 내역] 내부용 칸은 화면에서 숨김
         table.setRowHeight(25);
         table.setAutoCreateRowSorter(true);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
@@ -71,4 +81,3 @@ abstract class DesktopResults extends DesktopProjectDetails {
     }
 
 }
-

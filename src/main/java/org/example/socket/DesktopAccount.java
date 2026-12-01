@@ -19,6 +19,15 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopAccount extends DesktopNavigation {
+    /** [17 후원 내역] 이름이 일치하는 칸을 화면에서만 숨긴다. (모델에는 남아 있어 findColumn으로 값을 읽을 수 있음) */
+    private static void hideColumns(JTable table, DefaultTableModel model, String... names) {
+        for (String name : names) {
+            int modelIndex = model.findColumn(name);
+            if (modelIndex < 0) continue;
+            int viewIndex = table.convertColumnIndexToView(modelIndex);
+            if (viewIndex >= 0) table.removeColumn(table.getColumnModel().getColumn(viewIndex));
+        }
+    }
     DesktopAccount(int port) { super(port); }
 
     void openSupporterAddressDialog(Window owner, String[] profileData, Runnable onSaved) {
@@ -639,16 +648,11 @@ abstract class DesktopAccount extends DesktopNavigation {
                     }
                     historyModel.addRow(cells);
                 }
-                if (historyTable.getColumnModel().getColumnCount() == 9) historyTable.removeColumn(historyTable.getColumnModel().getColumn(8));
-                if (historyTable.getColumnModel().getColumnCount() == 8) {
-                    historyTable.removeColumn(historyTable.getColumnModel().getColumn(7));
-                    historyTable.removeColumn(historyTable.getColumnModel().getColumn(6));
-                }
-                if (historyTable.getColumnModel().getColumnCount() == 6) {
-                    int[] widths = {280, 220, 85, 145, 170, 100};
-                    for (int i = 0; i < widths.length; i++)
-                        historyTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
-                }
+                // [17 후원 내역] 숨길 칸을 칸 개수가 아니라 이름으로 찾는다. (서버가 칸을 뒤에 추가해도 안 깨짐)
+                hideColumns(historyTable, historyModel, "project_id", "funding_id", "review_allowed");
+                int[] widths = {240, 180, 75, 120, 160, 85, 100, 90};
+                for (int i = 0; i < Math.min(widths.length, historyTable.getColumnModel().getColumnCount()); i++)
+                    historyTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
                 historyStatus.setText(historyModel.getRowCount() == 0 ? "후원 내역이 없습니다." : "총 " + historyModel.getRowCount() + "건의 후원 내역");
             }), () -> historyStatus.setText("다른 요청을 처리 중입니다. 잠시 후 [내 후원 내역]을 다시 눌러 주세요."));
         };
@@ -888,4 +892,3 @@ abstract class DesktopAccount extends DesktopNavigation {
     }
 
 }
-
