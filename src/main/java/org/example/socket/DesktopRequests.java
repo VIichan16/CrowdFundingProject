@@ -19,7 +19,48 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopRequests extends DesktopForms {
-    DesktopRequests(int port) { super(port); }
+    DesktopRequests(int port) {
+        super(port);
+        // [강제 로그아웃] 로그인 중이면 3초마다 조용히 계정 상태를 확인한다.
+        new javax.swing.Timer(3000, e -> checkSession()).start();
+    }
+
+    private boolean checking;
+
+    private void checkSession() {
+        if (checking || busy || role.isEmpty() || "ADMIN".equals(role)) return;
+        checking = true;
+        new SwingWorker<Packet, Void>() {
+            protected Packet doInBackground() throws Exception {
+                return connection.exchange(26, "");
+            }
+
+            protected void done() {
+                checking = false;
+                try {
+                    Packet p = get();
+                    if (p.code() == Packet.ACCOUNT_RESTRICTED) forceLogout(p.body());
+                } catch (Exception ignored) {
+                    // 확인 실패는 조용히 넘긴다. (서버 문제는 다음 사용자 요청에서 기존처럼 알린다)
+                }
+            }
+        }.execute();
+    }
+
+    // [강제 로그아웃] 열린 창을 모두 닫고 첫 화면으로 돌아간 뒤 이유를 알려 준다.
+    void forceLogout(String message) {
+        if (role.isEmpty()) return;
+        for (Window w : Window.getWindows()) if (w != this && w.isDisplayable()) w.dispose();
+        disconnect();
+        role = "";
+        name = "";
+        menu();
+        page(0);
+        status.setText("관리자에 의해 로그아웃되었습니다.");
+        JOptionPane.showMessageDialog(this, message + "\n로그아웃됩니다.", "강제 로그아웃", JOptionPane.WARNING_MESSAGE);
+        refresh();
+    }
+
     void request(int t, String body, java.util.function.Consumer<Packet> callback) {
         if (busy) return;
 
@@ -37,7 +78,9 @@ abstract class DesktopRequests extends DesktopForms {
                 submit.setEnabled(true);
 
                 try {
-                    callback.accept(get());
+                    Packet result = get();
+                    if (result.code() == Packet.ACCOUNT_RESTRICTED) { forceLogout(result.body()); return; } // [강제 로그아웃]
+                    callback.accept(result);
                 } catch (Exception e) {
                     role = "";
                     name = "";

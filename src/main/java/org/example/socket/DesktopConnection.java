@@ -35,7 +35,9 @@ final class DesktopConnection {
         return socket;
     }
 
-    Packet exchange(int t, String body) throws IOException {
+    // [강제 로그아웃] 3초 세션 확인과 사용자 요청이 한 연결을 같이 쓰므로 한 번에 하나씩만 보낸다.
+    synchronized Packet exchange(int t, String body) throws IOException {
+        boolean quiet = t == 26; // 세션 확인은 로그를 찍지 않는다.
         try {
             if (socket == null) {
                 socket = new Socket();
@@ -55,7 +57,7 @@ final class DesktopConnection {
 
             long started = System.nanoTime();
 
-            System.out.printf(
+            if (!quiet) System.out.printf(
                 "[CLIENT -> SERVER] TYPE=0x%02X CODE=0x00 LENGTH=%d%n",
                 t,
                 body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length
@@ -65,7 +67,7 @@ final class DesktopConnection {
 
             Packet p = Packet.read(in);
 
-            if(p != null){
+            if(p != null && !quiet){
                 System.out.printf(
                     "[SERVER -> CLIENT] TYPE=0x%02X CODE=0x%02X LENGTH=%d RESULT=%s TIME=%.2f ms%n",
                     p.type(),

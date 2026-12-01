@@ -31,7 +31,7 @@ public final class SocketServer {
 
     private static void serve(Socket s){
         try(s;var in=new DataInputStream(s.getInputStream());var out=new DataOutputStream(s.getOutputStream())){
-            s.setSoTimeout(120000);
+            s.setSoTimeout(15*60*1000); // 15분 동안 요청이 없으면 연결을 끊는다. (자리 비움 후 로그아웃 방지, 2분 → 15분)
             LoginUser user=null;
 
             while(true){
@@ -48,19 +48,23 @@ public final class SocketServer {
 
                 int code=SUCCESS;
                 String body;
+                boolean kick=false; // [강제 로그아웃] 응답을 보낸 뒤 연결을 끊는다.
 
                 try{
-                    if(p.code()!=REQUEST||p.type()<1||p.type()>25)
+                    if(p.code()!=REQUEST||p.type()<1||p.type()>26) // [강제 로그아웃] TYPE 26 = 세션 확인
                         throw new Operations.Failure(FORMAT_ERROR,"TYPE 또는 CODE 오류");
 
                     String[] fields=p.body().isEmpty()?new String[0]:p.body().split("\t",-1);
 
                     if(user!=null && p.type()!=1){
-                        try(var c=org.example.persistence.DBConnection.getConnection()){
-                            if(!Operations.exists(c,"SELECT 1 FROM users WHERE id=? AND status='ACTIVE' AND role=?",user.getId(),user.getRole())){
-                                user=null;
-                                throw new Operations.Failure(PERMISSION_DENIED,"이용이 제한된 계정입니다.");
-                            }
+                        String status=null;
+                        try(var c=org.example.persistence.DBConnection.getConnection();var ps=Operations.stmt(c,"SELECT status FROM users WHERE id=? AND role=?",user.getId(),user.getRole());var rs=ps.executeQuery()){
+                            if(rs.next())status=rs.getString(1);
+                        }
+                        if(!"ACTIVE".equals(status)){
+                            // [강제 로그아웃] 정지·탈퇴된 계정은 CODE 9로 알리고 연결을 끊는다.
+                            user=null; kick=true;
+                            throw new Operations.Failure(ACCOUNT_RESTRICTED,"SUSPENDED".equals(status)?"관리자에 의해 이용이 정지되었습니다.":"관리자에 의해 강제 탈퇴되었습니다.");
                         }
                     }
 
@@ -77,6 +81,10 @@ public final class SocketServer {
 
                         body=user.getRole()+"\t"+user.getName();
 
+                    }else if(p.type()==26){
+                        // [강제 로그아웃] 세션 확인: 위의 상태 검사를 통과했으면 OK
+                        if(user==null)throw new Operations.Failure(PERMISSION_DENIED,"로그인이 필요합니다.");
+                        body="OK";
                     }else if(p.type()==11 && user!=null){
                         throw new Operations.Failure(PERMISSION_DENIED,"로그아웃 후 가입하세요.");
                     }else{
@@ -104,6 +112,7 @@ public final class SocketServer {
                 }catch(Packet.Format e){
                     new Packet(p.type(),INVALID_STATE,"응답 크기 한도 초과").write(out);
                 }
+                if(kick)return; // [강제 로그아웃] try-with-resources가 소켓을 닫는다.
             }
         }catch(IOException ignored){}
     }

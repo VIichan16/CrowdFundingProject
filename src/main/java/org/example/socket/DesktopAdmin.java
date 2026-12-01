@@ -115,7 +115,9 @@ abstract class DesktopAdmin extends DesktopCatalog {
                 }
                 // [W4] 강제 탈퇴는 되돌릴 수 없으므로 경고 창으로 한 번 더 알린다.
                 if(label.equals("강제 탈퇴")){
-                    String warn=model.getValueAt(row,1)+" 회원을 강제 탈퇴시킵니다.\n\n- 되돌릴 수 없습니다 (정지 해제 불가)\n- 같은 아이디·전화번호로 다시 가입할 수 없습니다\n\n계속하시겠습니까?";
+                    // [탈퇴 정리] 자동으로 정리되는 내용을 권한별로 알려 준다.
+                    String cleanup="MAKER".equals(model.getValueAt(row,4))?"- 진행 중인 프로젝트는 '실패'로 중단되고 그 후원은 모두 취소됩니다\n- 승인 대기 프로젝트는 삭제됩니다\n":"- 진행 중인 프로젝트의 후원은 모두 취소됩니다 (한정 수량 복구)\n- 좋아요는 삭제됩니다\n";
+                    String warn=model.getValueAt(row,1)+" 회원을 강제 탈퇴시킵니다.\n\n"+cleanup+"- 접속 중이면 3초 안에 강제 로그아웃됩니다\n- 되돌릴 수 없습니다 (정지 해제 불가)\n- 같은 아이디·전화번호로 다시 가입할 수 없습니다\n\n계속하시겠습니까?";
                     if(JOptionPane.showConfirmDialog(dialog,warn,"강제 탈퇴 확인",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
                 }else if(JOptionPane.showConfirmDialog(dialog,model.getValueAt(row,1)+" : "+label+" 처리하시겠습니까?","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
                 request(op,body,result->{JOptionPane.showMessageDialog(dialog,result.body());if(result.code()==Packet.SUCCESS && dialog.isDisplayable())load.run();});

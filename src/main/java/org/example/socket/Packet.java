@@ -3,7 +3,7 @@ import java.io.*;
 import java.nio.*;
 import java.nio.charset.*;
 record Packet(int type,int code,String body) {
- static final int REQUEST=0,SUCCESS=1,PERMISSION_DENIED=2,INVALID_INPUT=3,REWARD_CONDITION=4,DATABASE_ERROR=5,NOT_FOUND=6,INVALID_STATE=7,FORMAT_ERROR=8, MAX=3 * 1024 * 1024;
+ static final int REQUEST=0,SUCCESS=1,PERMISSION_DENIED=2,INVALID_INPUT=3,REWARD_CONDITION=4,DATABASE_ERROR=5,NOT_FOUND=6,INVALID_STATE=7,FORMAT_ERROR=8, ACCOUNT_RESTRICTED=9 /* [강제 로그아웃] 정지·탈퇴된 계정 */, MAX=3 * 1024 * 1024;
  static final class Format extends IOException { final int type; Format(int type){this.type=type;} }
  // Header 6 bytes: TYPE(1, 0~255) | CODE(1, 0~255) | LENGTH(4, body UTF-8 bytes 0~MAX)
  static Packet read(DataInputStream in)throws IOException {

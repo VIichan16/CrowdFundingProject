@@ -44,6 +44,40 @@ final class Operations {
     }
     static String imagePath(java.nio.file.Path file){return file.toString().replace('\\','/');}
     // ▲▲▲ [P 대표 사진 검사·저장 끝] ▲▲▲
+    // ▼▼▼ [탈퇴 정리] 메이커: 진행중 → 후원 전부 취소 + '실패', 대기 → 삭제. 끝난 프로젝트는 그대로. ▼▼▼
+    static String withdrawMaker(Connection c,int makerId)throws SQLException{
+        var live=new java.util.ArrayList<Integer>();
+        try(var ps=stmt(c,"SELECT project_id FROM project WHERE maker_id=? AND project_status='진행중' ORDER BY project_id FOR UPDATE",makerId);var rs=ps.executeQuery()){while(rs.next())live.add(rs.getInt(1));}
+        int canceled=0;
+        for(int pid:live){
+            canceled+=update(c,"UPDATE funding SET funding_status='취소',canceled_at=CURRENT_TIMESTAMP WHERE project_id=? AND funding_status='후원완료'",pid);
+            update(c,"UPDATE project SET project_status='실패' WHERE project_id=?",pid);
+        }
+        var waiting=new java.util.ArrayList<Integer>();
+        try(var ps=stmt(c,"SELECT p.project_id FROM project p WHERE p.maker_id=? AND p.project_status='대기' AND NOT EXISTS (SELECT 1 FROM funding f WHERE f.project_id=p.project_id) ORDER BY p.project_id FOR UPDATE",makerId);var rs=ps.executeQuery()){while(rs.next())waiting.add(rs.getInt(1));}
+        for(int pid:waiting){
+            update(c,"DELETE FROM approval_history WHERE project_id=?",pid);
+            update(c,"DELETE FROM reward WHERE project_id=?",pid);
+            update(c,"DELETE FROM project WHERE project_id=?",pid); // 좋아요·리뷰는 ON DELETE CASCADE
+        }
+        return "강제 탈퇴 완료 · 진행 중 프로젝트 "+live.size()+"개 중단(후원 "+canceled+"건 취소) · 대기 프로젝트 "+waiting.size()+"개 삭제";
+    }
+    // [탈퇴 정리] 서포터: 진행중 프로젝트의 후원 취소 + 한정 수량 복구, 좋아요 삭제. 끝난 후원·리뷰·배송지는 그대로.
+    static String withdrawSupporter(Connection c,int supporterId)throws SQLException{
+        record Pledge(int fundingId,int projectId,Integer rewardId,int quantity){}
+        var list=new java.util.ArrayList<Pledge>();
+        try(var ps=stmt(c,"SELECT f.funding_id,f.project_id,f.reward_id,f.quantity FROM funding f JOIN project p ON p.project_id=f.project_id WHERE f.supporter_id=? AND f.funding_status='후원완료' AND p.project_status='진행중' ORDER BY f.project_id,f.funding_id FOR UPDATE",supporterId);var rs=ps.executeQuery()){
+            while(rs.next())list.add(new Pledge(rs.getInt(1),rs.getInt(2),rs.getObject(3)==null?null:rs.getInt(3),rs.getInt(4)));
+        }
+        for(var p:list){
+            if(p.rewardId()!=null)update(c,"UPDATE reward SET remaining_quantity=remaining_quantity+? WHERE reward_id=? AND project_id=? AND remaining_quantity IS NOT NULL",p.quantity(),p.rewardId(),p.projectId());
+            update(c,"UPDATE funding SET funding_status='취소',canceled_at=CURRENT_TIMESTAMP WHERE funding_id=? AND funding_status='후원완료'",p.fundingId());
+        }
+        int likes=update(c,"DELETE FROM project_like WHERE supporter_id=?",supporterId);
+        return "강제 탈퇴 완료 · 진행 중 후원 "+list.size()+"건 취소 · 좋아요 "+likes+"개 삭제";
+    }
+    // ▲▲▲ [탈퇴 정리] ▲▲▲
+
     static PreparedStatement stmt(Connection c,String sql,Object... args)throws SQLException{
         var p=c.prepareStatement(sql);try{for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;}catch(SQLException e){p.close();throw e;}
     }
@@ -255,14 +289,11 @@ final class Operations {
                 require(!"ADMIN".equals(role),INVALID_STATE,"관리자 계정은 변경할 수 없습니다.");
                 require(!"WITHDRAWN".equals(now),INVALID_STATE,"이미 탈퇴한 회원입니다.");
                 require(!state.equals(now),INVALID_STATE,state.equals("SUSPENDED")?"이미 이용 정지 상태입니다.":"이미 정상(ACTIVE) 상태입니다.");
-                if(state.equals("WITHDRAWN")){
-                    // [W1 메이커①] 진행 중인 프로젝트가 있으면 탈퇴 대신 이용 정지를 쓰게 한다. ('대기'만 있으면 탈퇴 가능, 승인은 case 13에서 막힘)
-                    require(!exists(c,"SELECT 1 FROM project WHERE maker_id=? AND project_status='진행중' LIMIT 1",id),INVALID_STATE,"진행 중인 프로젝트가 있는 메이커는 탈퇴시킬 수 없습니다. 이용 정지를 사용하고, 펀딩이 끝난 뒤 탈퇴하세요.");
-                    // [W2 서포터①] 진행 중인 프로젝트에 후원이 남아 있으면 탈퇴 대신 이용 정지를 쓰게 한다.
-                    require(!exists(c,"SELECT 1 FROM funding f JOIN project p ON p.project_id=f.project_id WHERE f.supporter_id=? AND f.funding_status='후원완료' AND p.project_status='진행중' LIMIT 1",id),INVALID_STATE,"진행 중인 프로젝트에 후원이 있는 서포터는 탈퇴시킬 수 없습니다. 이용 정지를 사용하고, 펀딩이 끝난 뒤 탈퇴하세요.");
-                }
+                // [탈퇴 정리] 강제 탈퇴는 진행 중인 것을 같은 트랜잭션에서 자동으로 정리한다. (이용 정지는 되돌릴 수 있어야 하므로 데이터를 건드리지 않는다)
+                String result=state.equals("WITHDRAWN")?("MAKER".equals(role)?withdrawMaker(c,id):withdrawSupporter(c,id)):"회원 상태 변경 완료";
                 require(update(c,"UPDATE users SET status=? WHERE id=?",state,id)==1,DATABASE_ERROR,"회원 상태를 바꾸지 못했습니다.");
-                return "회원 상태 변경 완료";
+                // [강제 로그아웃] 접속 중인 회원의 화면은 3초 확인(TYPE 26)에서 CODE 9를 받고 꺼진다.
+                return state.equals("ACTIVE")?result:result+"\n접속 중이면 3초 안에 강제 로그아웃됩니다.";
             }
 
             case 2:{require(f.length==6||f.length==7,FORMAT_ERROR,"필드 개수 오류");var a=projectFields(f,0);
