@@ -1,3 +1,4 @@
+
 package org.example.socket;
 import java.io.*;
 import java.net.*;
@@ -10,7 +11,7 @@ public final class SocketServer {
     public static void main(String[] args)throws IOException {
         int port=args.length==0?9090:Integer.parseInt(args[0]);
         var pool=new ThreadPoolExecutor(16,16,0,TimeUnit.SECONDS,new SynchronousQueue<>());
-        try(var server=new ServerSocket(port,32,InetAddress.getLoopbackAddress())){
+        try(var server=new ServerSocket(port,32,InetAddress.getByName("0.0.0.0"))){
             System.out.println("Socket server: "+server.getLocalSocketAddress());
             while(true){var s=server.accept();try{pool.execute(()->serve(s));}catch(RejectedExecutionException e){s.close();}}
         }finally{pool.shutdownNow();}

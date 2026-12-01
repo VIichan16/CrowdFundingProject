@@ -1,9 +1,11 @@
+
 package org.example.socket;
 
 import java.io.*;
 import java.net.*;
 
 final class DesktopConnection {
+    private static final String SERVER_IP = "192.168.0.15";
     private static final int CONNECT_TIMEOUT_MS = 4000, READ_TIMEOUT_MS = 120000;
     private Socket socket;
     private DataInputStream in;
@@ -15,7 +17,7 @@ final class DesktopConnection {
         try {
             if (socket == null) {
                 socket = new Socket();
-                socket.connect(new InetSocketAddress(InetAddress.getLoopbackAddress(), port), CONNECT_TIMEOUT_MS);
+                socket.connect(new InetSocketAddress(SERVER_IP, port), CONNECT_TIMEOUT_MS);
                 socket.setSoTimeout(READ_TIMEOUT_MS);
                 in = new DataInputStream(socket.getInputStream());
                 out = new DataOutputStream(socket.getOutputStream());
@@ -49,4 +51,3 @@ final class DesktopConnection {
         socket = null;
     }
 }
-
