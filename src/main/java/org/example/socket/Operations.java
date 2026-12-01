@@ -174,6 +174,8 @@ final class Operations {
         try(var c=DBConnection.getConnection()){
             if(t==4){arity(f,3);int id=positive(f[0]),rid=positive(f[1]),qty=positive(f[2]);project(c,id,u,false,false);
                 require(exists(c,"SELECT 1 FROM reward WHERE project_id=? AND reward_id=?",id,rid),NOT_FOUND,"리워드 없음");
+                // [W1 메이커②] 메이커가 정지·탈퇴 상태면 새 후원을 받지 않는다. (기존 후원·취소는 그대로)
+                require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"메이커 계정이 이용 제한 상태라 지금은 후원할 수 없습니다.");
                 try{return FundingService.applyReward(c,u.getId(),id,rid,qty).toPlainString();}catch(BusinessException e){throw new Failure(INVALID_STATE,e.getMessage());}
             }
             c.setAutoCommit(false);
@@ -244,8 +246,22 @@ final class Operations {
                 arity(f,2); int id=positive(f[0]); String state=f[1];
                 require(java.util.Set.of("ACTIVE","SUSPENDED","WITHDRAWN").contains(state),INVALID_INPUT,"잘못된 상태입니다.");
                 require(id!=uid,PERMISSION_DENIED,"자신의 계정은 변경할 수 없습니다.");
-                int changed=update(c,"UPDATE users SET status=? WHERE id=? AND role<>'ADMIN' AND status<>'WITHDRAWN' AND status<>?",state,id,state);
-                require(changed==1,INVALID_STATE,"변경할 수 없는 회원입니다.");
+                // [W3] 대상 회원을 먼저 잠그고 읽어서, 바꿀 수 없는 이유를 나눠서 알려 준다.
+                String role,now;
+                try(var ps=stmt(c,"SELECT role,status FROM users WHERE id=? FOR UPDATE",id);var rs=ps.executeQuery()){
+                    require(rs.next(),NOT_FOUND,"회원을 찾을 수 없습니다.");
+                    role=rs.getString(1); now=rs.getString(2);
+                }
+                require(!"ADMIN".equals(role),INVALID_STATE,"관리자 계정은 변경할 수 없습니다.");
+                require(!"WITHDRAWN".equals(now),INVALID_STATE,"이미 탈퇴한 회원입니다.");
+                require(!state.equals(now),INVALID_STATE,state.equals("SUSPENDED")?"이미 이용 정지 상태입니다.":"이미 정상(ACTIVE) 상태입니다.");
+                if(state.equals("WITHDRAWN")){
+                    // [W1 메이커①] 진행 중인 프로젝트가 있으면 탈퇴 대신 이용 정지를 쓰게 한다. ('대기'만 있으면 탈퇴 가능, 승인은 case 13에서 막힘)
+                    require(!exists(c,"SELECT 1 FROM project WHERE maker_id=? AND project_status='진행중' LIMIT 1",id),INVALID_STATE,"진행 중인 프로젝트가 있는 메이커는 탈퇴시킬 수 없습니다. 이용 정지를 사용하고, 펀딩이 끝난 뒤 탈퇴하세요.");
+                    // [W2 서포터①] 진행 중인 프로젝트에 후원이 남아 있으면 탈퇴 대신 이용 정지를 쓰게 한다.
+                    require(!exists(c,"SELECT 1 FROM funding f JOIN project p ON p.project_id=f.project_id WHERE f.supporter_id=? AND f.funding_status='후원완료' AND p.project_status='진행중' LIMIT 1",id),INVALID_STATE,"진행 중인 프로젝트에 후원이 있는 서포터는 탈퇴시킬 수 없습니다. 이용 정지를 사용하고, 펀딩이 끝난 뒤 탈퇴하세요.");
+                }
+                require(update(c,"UPDATE users SET status=? WHERE id=?",state,id)==1,DATABASE_ERROR,"회원 상태를 바꾸지 못했습니다.");
                 return "회원 상태 변경 완료";
             }
 
@@ -343,6 +359,8 @@ final class Operations {
                 String last=MakerService.findLastApprovalAction(c,id);require("신청".equals(last)||"재신청".equals(last),INVALID_STATE,"미신청 또는 이미 처리된 프로젝트입니다.");
                 // 종료일이 이미 지난 프로젝트는 승인할 수 없다. (거절 후 메이커가 기간을 고쳐 재신청)
                 if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND end_date>=CURRENT_DATE",id),INVALID_STATE,"종료일이 지난 프로젝트는 승인할 수 없습니다. 거절한 뒤 메이커가 기간을 수정해 다시 신청해야 합니다.");
+                // [W1 메이커②] 정지·탈퇴된 메이커의 프로젝트는 승인할 수 없다. (거절은 가능)
+                if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"탈퇴·정지된 메이커의 프로젝트는 승인할 수 없습니다. 거절하거나 정지 해제 후 승인하세요.");
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
             case 14:{if(f.length==0)return summary(c,"",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}

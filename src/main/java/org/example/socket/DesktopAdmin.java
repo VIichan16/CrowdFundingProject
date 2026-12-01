@@ -104,7 +104,8 @@ abstract class DesktopAdmin extends DesktopCatalog {
                 }
                 String body; int op;
                 if(type==24){
-                    if("ADMIN".equals(model.getValueAt(row,4)) || "WITHDRAWN".equals(model.getValueAt(row,5))){JOptionPane.showMessageDialog(dialog,"변경할 수 없는 회원입니다.");return;}
+                    if("ADMIN".equals(model.getValueAt(row,4))){JOptionPane.showMessageDialog(dialog,"관리자 계정은 변경할 수 없습니다.");return;} // [W3]
+                    if("WITHDRAWN".equals(model.getValueAt(row,5))){JOptionPane.showMessageDialog(dialog,"이미 탈퇴한 회원입니다.");return;}
                     String state=label.equals("이용 정지")?"SUSPENDED":label.equals("정지 해제")?"ACTIVE":"WITHDRAWN";
                     body=id+"\t"+state;op=25;
                 }else{
@@ -112,7 +113,11 @@ abstract class DesktopAdmin extends DesktopCatalog {
                     if(label.equals("거절")){reason=JOptionPane.showInputDialog(dialog,"거절 사유");if(reason==null||reason.isBlank()||reason.matches("(?s).*[\\t\\r\\n].*"))return;}
                     body=id+"\t"+label+"\t"+reason;op=13;
                 }
-                if(JOptionPane.showConfirmDialog(dialog,model.getValueAt(row,1)+" : "+label+" 처리하시겠습니까?","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
+                // [W4] 강제 탈퇴는 되돌릴 수 없으므로 경고 창으로 한 번 더 알린다.
+                if(label.equals("강제 탈퇴")){
+                    String warn=model.getValueAt(row,1)+" 회원을 강제 탈퇴시킵니다.\n\n- 되돌릴 수 없습니다 (정지 해제 불가)\n- 같은 아이디·전화번호로 다시 가입할 수 없습니다\n\n계속하시겠습니까?";
+                    if(JOptionPane.showConfirmDialog(dialog,warn,"강제 탈퇴 확인",JOptionPane.YES_NO_OPTION,JOptionPane.WARNING_MESSAGE)!=JOptionPane.YES_OPTION)return;
+                }else if(JOptionPane.showConfirmDialog(dialog,model.getValueAt(row,1)+" : "+label+" 처리하시겠습니까?","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
                 request(op,body,result->{JOptionPane.showMessageDialog(dialog,result.body());if(result.code()==Packet.SUCCESS && dialog.isDisplayable())load.run();});
             });
         }
