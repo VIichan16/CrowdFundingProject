@@ -19,6 +19,86 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopProjectDetails extends DesktopAdminActions {
+    // ▼▼▼ [2번 이미지 다운로드] 요구사항 변경(11/18): "등록된 이미지를 원본과 다른 로컬 디렉토리에 다운로드" ▼▼▼
+    /**
+     * 버튼을 누를 때마다 서버에서 대표 사진을 다시 받아(TYPE 18) 사용자가 고른 폴더에 저장한다.
+     * 기본 폴더는 "내 홈/CrowdFunding-downloads"로, 서버 원본 폴더(project-images/)와 다르다.
+     */
+    void downloadProjectImage(JDialog dialog, String id, String titleText, JButton button) {
+        if (busy) {
+            JOptionPane.showMessageDialog(dialog, "다른 요청을 처리하는 중입니다. 잠시 후 다시 눌러 주세요.", "다운로드", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        button.setEnabled(false);
+        request(18, id, res -> {
+            if (!dialog.isDisplayable()) return;
+            button.setEnabled(true);
+            if (res.code() != Packet.SUCCESS) {
+                JOptionPane.showMessageDialog(dialog, res.body(), "다운로드 실패", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            byte[] bytes;
+            try {
+                bytes = java.util.Base64.getDecoder().decode(res.body());
+            } catch (IllegalArgumentException e) {
+                JOptionPane.showMessageDialog(dialog, "서버가 보낸 사진 데이터가 올바르지 않습니다.", "다운로드 실패", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            String ext = imageExtension(bytes);
+            if (ext == null) {
+                JOptionPane.showMessageDialog(dialog, "JPG 또는 PNG 사진이 아닙니다.", "다운로드 실패", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+
+            // 기본 저장 위치: 내 홈/CrowdFunding-downloads/project-<번호>_<프로젝트명>.<jpg|png>
+            File dir = new File(System.getProperty("user.home"), "CrowdFunding-downloads");
+            if (!dir.isDirectory() && !dir.mkdirs()) dir = new File(System.getProperty("user.home"));
+            String safeTitle = titleText == null ? "" : titleText.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+            if (safeTitle.length() > 40) safeTitle = safeTitle.substring(0, 40).trim();
+            String fileName = "project-" + id + (safeTitle.isEmpty() ? "" : "_" + safeTitle) + ext;
+
+            JFileChooser chooser = new JFileChooser(dir);
+            chooser.setDialogTitle("대표 사진 저장 위치 선택");
+            chooser.setSelectedFile(new File(dir, fileName));
+            chooser.setFileFilter(new javax.swing.filechooser.FileNameExtensionFilter(ext.equals(".png") ? "PNG 사진" : "JPG 사진", ext.substring(1)));
+            if (chooser.showSaveDialog(dialog) != JFileChooser.APPROVE_OPTION) return;
+
+            File target = chooser.getSelectedFile();
+            if (!target.getName().toLowerCase(Locale.ROOT).endsWith(ext)) target = new File(target.getParentFile(), target.getName() + ext);
+            if (target.exists() && JOptionPane.showConfirmDialog(dialog, target.getName() + " 파일이 이미 있습니다. 덮어쓸까요?", "덮어쓰기 확인", JOptionPane.YES_NO_OPTION, JOptionPane.WARNING_MESSAGE) != JOptionPane.YES_OPTION) return;
+            try {
+                java.nio.file.Files.write(target.toPath(), bytes);
+            } catch (IOException | RuntimeException e) { // 잘못된 경로(InvalidPathException)·권한 문제도 여기서 안내한다.
+                JOptionPane.showMessageDialog(dialog, "사진을 저장하지 못했습니다: " + e.getMessage(), "다운로드 실패", JOptionPane.WARNING_MESSAGE);
+                return;
+            }
+            System.out.println("[DOWNLOAD] " + target.getAbsolutePath() + " (" + bytes.length + " bytes)");
+            status.setText("대표 사진 저장 완료: " + target.getAbsolutePath());
+
+            boolean canOpen = Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN);
+            Object[] options = canOpen ? new Object[]{"폴더 열기", "확인"} : new Object[]{"확인"};
+            int choice = JOptionPane.showOptionDialog(dialog,
+                    "대표 사진을 저장했습니다.\n" + target.getAbsolutePath() + "\n크기: " + String.format("%,d", bytes.length) + " 바이트",
+                    "다운로드 완료", JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE, null, options, options[options.length - 1]);
+            if (canOpen && choice == 0) {
+                try {
+                    Desktop.getDesktop().open(target.getParentFile());
+                } catch (IOException | RuntimeException e) {
+                    JOptionPane.showMessageDialog(dialog, "폴더를 열지 못했습니다: " + target.getParentFile().getAbsolutePath(), "폴더 열기", JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        });
+    }
+
+    /** 앞 바이트로 형식을 판별한다. (서버 저장 검사와 같은 규칙: JPG FF D8 FF, PNG 89 50 4E 47 0D 0A 1A 0A) */
+    static String imageExtension(byte[] b) {
+        if (b.length >= 3 && (b[0] & 0xFF) == 0xFF && (b[1] & 0xFF) == 0xD8 && (b[2] & 0xFF) == 0xFF) return ".jpg";
+        byte[] png = {(byte) 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A};
+        if (b.length >= 8 && java.util.Arrays.equals(java.util.Arrays.copyOf(b, 8), png)) return ".png";
+        return null;
+    }
+    // ▲▲▲ [2번 이미지 다운로드] ▲▲▲
+
     DesktopProjectDetails(int port) { super(port); }
     String selected() {
         int viewRow = catalog.getSelectedRow();
@@ -180,6 +260,20 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
             likeRow.add(ratingLabel);
             likeRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, likeRow.getPreferredSize().height));
             summary.add(likeRow);
+            summary.add(Box.createVerticalStrut(10));
+
+            // [2번 이미지 다운로드] 대표 사진을 내 PC 폴더에 파일로 저장한다. 사진을 불러오면 켜진다. (아래 TYPE 18 처리)
+            JButton downloadButton = new FlatButton("⤓ 대표 사진 다운로드");
+            downloadButton.setForeground(Color.BLACK);
+            downloadButton.setEnabled(false);
+            downloadButton.setToolTipText("대표 사진을 불러오는 중입니다.");
+            downloadButton.addActionListener(e -> downloadProjectImage(dialog, id, titleText, downloadButton));
+            JPanel downloadRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+            downloadRow.setBackground(Color.WHITE);
+            downloadRow.setAlignmentX(Component.LEFT_ALIGNMENT);
+            downloadRow.add(downloadButton);
+            downloadRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, downloadRow.getPreferredSize().height));
+            summary.add(downloadRow);
             summary.add(Box.createVerticalStrut(16));
 
             JLabel[] fundingAmountRef = new JLabel[1];
@@ -684,12 +778,15 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
 
                             if (res.code() != Packet.SUCCESS) {
                                 hero.setText("대표 이미지를 불러오지 못했습니다.");
+                                downloadButton.setToolTipText(res.body()); // [2번] 사진이 없으면 버튼은 꺼진 채로 둔다.
                             } else {
                                 try {
                                     ImageIcon icon = new ImageIcon(java.util.Base64.getDecoder().decode(res.body()));
                                     if (icon.getIconWidth() > 0 && icon.getIconHeight() > 0) {
                                         hero.setText("");
                                         hero.setIcon(scaled(icon, 440, 440));
+                                        downloadButton.setEnabled(true); // [2번] 사진이 있을 때만 다운로드 가능
+                                        downloadButton.setToolTipText("서버에 등록된 대표 사진을 내 PC 폴더에 저장합니다.");
                                     } else {
                                         hero.setText("대표 이미지가 없습니다.");
                                     }
