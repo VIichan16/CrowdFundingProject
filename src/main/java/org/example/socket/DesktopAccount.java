@@ -393,11 +393,12 @@ abstract class DesktopAccount extends DesktopNavigation {
         usagePanel.add(usageTop, BorderLayout.NORTH);
 
         DefaultTableModel usageModel = new DefaultTableModel(
-                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID", "REVIEW_ALLOWED"}, 0
+                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID", "REVIEW_ALLOWED", "FUNDING_STATE"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable usageTable = myPageTable(usageModel);
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(8)); // [#10] FUNDING_STATE (숨김)
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(7));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(6));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(5));
@@ -447,7 +448,10 @@ abstract class DesktopAccount extends DesktopNavigation {
             usageOpenProject.setEnabled(!projectId.isBlank());
             if ("후원".equals(kind)) {
                 usageCancelAction.setText("후원 취소");
-                usageCancelAction.setEnabled(!fundingId.isBlank() && amountOrState.contains("후원완료"));
+                String fundingState = String.valueOf(usageModel.getValueAt(modelRow, 8));
+                // [#10] 진행 중인 프로젝트의 후원만 취소 가능 (펀딩상태를 모르는 예전 서버 응답이면 기존처럼)
+                usageCancelAction.setEnabled(!fundingId.isBlank() && amountOrState.contains("후원완료")
+                        && (fundingState.isBlank() || "null".equals(fundingState) || "진행중".equals(fundingState)));
                 usageReviewAction.setEnabled(!projectId.isBlank() && "1".equals(String.valueOf(usageModel.getValueAt(modelRow, 7))));
             } else if ("좋아요".equals(kind)) {
                 usageCancelAction.setText("좋아요 취소");
@@ -490,7 +494,8 @@ abstract class DesktopAccount extends DesktopNavigation {
                                 amt + (st.isEmpty() ? "" : " · " + st),
                                 date,
                                 projId,
-                                fundId, cells.length > 8 ? cells[8] : "0"
+                                fundId, cells.length > 8 ? cells[8] : "0",
+                                cells.length > 9 ? cells[9] : "" // [#10] 펀딩상태 (진행중 / 마감…)
                         });
                     }
                 }
@@ -610,8 +615,11 @@ abstract class DesktopAccount extends DesktopNavigation {
         cancelFunding.setEnabled(false);
         historyTable.getSelectionModel().addListSelectionListener(e -> {
             int row = historyTable.getSelectedRow();
+            int stateCol = historyModel.findColumn("펀딩상태");
+            // [#10] 취소는 진행 중인 프로젝트의 후원만 가능하므로, 마감된 후원은 버튼을 끈다. (펀딩상태 칸이 없는 예전 서버면 기존처럼)
             cancelFunding.setEnabled(row >= 0 && historyModel.findColumn("funding_id") >= 0
-                    && "후원완료".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), 5))));
+                    && "후원완료".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), 5)))
+                    && (stateCol < 0 || "진행중".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), stateCol)))));
         });
         JPanel historyActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         historyActions.add(cancelFunding);
@@ -649,7 +657,7 @@ abstract class DesktopAccount extends DesktopNavigation {
                     historyModel.addRow(cells);
                 }
                 // [17 후원 내역] 숨길 칸을 칸 개수가 아니라 이름으로 찾는다. (서버가 칸을 뒤에 추가해도 안 깨짐)
-                hideColumns(historyTable, historyModel, "project_id", "funding_id", "review_allowed");
+                hideColumns(historyTable, historyModel, "project_id", "funding_id", "review_allowed", "reward_id");
                 int[] widths = {240, 180, 75, 120, 160, 85, 100, 90};
                 for (int i = 0; i < Math.min(widths.length, historyTable.getColumnModel().getColumnCount()); i++)
                     historyTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
@@ -892,3 +900,4 @@ abstract class DesktopAccount extends DesktopNavigation {
     }
 
 }
+

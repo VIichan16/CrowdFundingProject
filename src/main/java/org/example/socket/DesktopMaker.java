@@ -119,7 +119,7 @@ abstract class DesktopMaker extends DesktopResults {
         output.removeAll();
 
         boolean ok = p.code() == Packet.SUCCESS;
-        status.setText(ok ? "요청 완료" : "요청 실패 · " + String.format("CODE 0x%04X", p.code()));
+        status.setText(ok ? "요청 완료" : "요청 실패 · " + String.format("CODE 0x%02X", p.code()));
 
         if (ok && t == 12) {
             renderMakerStatus(p.body(), output);

@@ -27,7 +27,7 @@ public final class SocketClient {
     Packet p=Packet.read(in);if(p==null){System.out.println("서버 연결 종료");return;}
     if(p.type()!=t)throw new IOException("응답 TYPE 불일치");
     if(t==1)role=p.code()==Packet.SUCCESS?p.body().split("\t",2)[0]:"";
-    System.out.printf("TYPE=0x%04X CODE=0x%04X%n%s%n",p.type(),p.code(),p.body());
+    System.out.printf("TYPE=0x%02X CODE=0x%02X%n%s%n",p.type(),p.code(),p.body());
    }
   }
  }

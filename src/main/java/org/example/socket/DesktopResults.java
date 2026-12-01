@@ -64,7 +64,7 @@ abstract class DesktopResults extends DesktopProjectDetails {
             if (!lines[i].isBlank()) model.addRow(lines[i].split("\\t", -1));
         }
         JTable table = new JTable(model);
-        hideColumns(table, model, "project_id", "funding_id", "review_allowed"); // [17 후원 내역] 내부용 칸은 화면에서 숨김
+        hideColumns(table, model, "project_id", "funding_id", "review_allowed", "reward_id"); // [17 후원 내역] 내부용 칸은 화면에서 숨김
         table.setRowHeight(25);
         table.setAutoCreateRowSorter(true);
         table.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
@@ -81,3 +81,4 @@ abstract class DesktopResults extends DesktopProjectDetails {
     }
 
 }
+

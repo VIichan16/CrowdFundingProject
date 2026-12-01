@@ -12,8 +12,38 @@ final class Operations {
     static void require(boolean ok,int code,String msg)throws Failure{if(!ok)throw new Failure(code,msg);}
     static void arity(String[] f,int n)throws Failure{require(f.length==n,FORMAT_ERROR,"필드 개수 오류");}
     static String text(String v)throws Failure{require(!v.isBlank(),INVALID_INPUT,"빈 입력값");return v;}
+    // [#6] DB 칸 크기를 넘는 값은 DB에 보내기 전에 정확한 문구로 거절한다. (VARCHAR는 글자 수, TEXT는 65,535바이트)
+    static String text(String v,int maxChars,String label)throws Failure{
+        text(v);require(v.codePointCount(0,v.length())<=maxChars,INVALID_INPUT,label+"은(는) "+maxChars+"자 이하로 입력하세요.");return v;
+    }
+    static String longText(String v,String label)throws Failure{
+        require(v.getBytes(java.nio.charset.StandardCharsets.UTF_8).length<=65535,INVALID_INPUT,label+"이(가) 너무 깁니다. (한글 약 2만 자 이하)");return v;
+    }
     static int positive(String v)throws Failure{int x=Integer.parseInt(v);require(x>0,INVALID_INPUT,"양의 정수가 필요합니다.");return x;}
-    static BigDecimal money(String v)throws Failure{require(v.matches("[0-9]{1,16}(\\.[0-9]{1,2})?"),INVALID_INPUT,"금액 형식 오류");var x=new BigDecimal(v);require(x.signum()>0,INVALID_INPUT,"금액은 0보다 커야 합니다.");return x;}
+    static BigDecimal money(String v)throws Failure{require(v.matches("[0-9]{1,16}(\\.[0-9]{1,2})?"),INVALID_INPUT,"금액 형식 오류");
+        // [#6] DB 금액 칸은 DECIMAL(15,2) → 정수 부분 13자리까지
+        require(new BigDecimal(v).compareTo(new BigDecimal("10000000000000"))<0,INVALID_INPUT,"금액은 9,999,999,999,999원 이하로 입력하세요.");var x=new BigDecimal(v);require(x.signum()>0,INVALID_INPUT,"금액은 0보다 커야 합니다.");return x;}
+    // ▼▼▼ [P 대표 사진 검사·저장] 등록(TYPE 2)과 수정(TYPE 7)이 같이 쓴다. 거절 이유는 문구 그대로 화면에 간다. ▼▼▼
+    static java.nio.file.Path saveProjectImage(String base64)throws Failure{
+        byte[] bytes;
+        // Base64가 깨지면 IllegalArgumentException → SocketServer가 "입력값을 확인하세요."로 뭉개므로 여기서 문구로 바꾼다.
+        try{bytes=java.util.Base64.getDecoder().decode(base64);}
+        catch(IllegalArgumentException e){throw new Failure(INVALID_INPUT,"사진 데이터가 올바르지 않습니다. 다시 선택하세요.");}
+        require(bytes.length<=2*1024*1024,INVALID_INPUT,"사진은 2 MiB 이하로 줄여 주세요."); // [#4] 화면과 같은 한도
+        boolean jpeg=bytes.length>=3&&(bytes[0]&255)==0xFF&&(bytes[1]&255)==0xD8&&(bytes[2]&255)==0xFF;
+        boolean png=bytes.length>=8&&java.util.Arrays.equals(java.util.Arrays.copyOf(bytes,8),new byte[]{(byte)137,80,78,71,13,10,26,10});
+        require(jpeg||png,INVALID_INPUT,"JPG 또는 PNG 사진만 등록할 수 있습니다."); // 확장자가 아니라 파일 앞부분으로 판별
+        var file=java.nio.file.Path.of("project-images").resolve(java.util.UUID.randomUUID()+(jpeg?".jpg":".png"));
+        try{java.nio.file.Files.createDirectories(file.getParent());java.nio.file.Files.write(file,bytes,java.nio.file.StandardOpenOption.CREATE_NEW);}
+        catch(java.io.IOException e){deleteImage(file,e);throw new Failure(DATABASE_ERROR,"사진을 저장하지 못했습니다.");}
+        return file;
+    }
+    /** DB 처리가 실패하면 방금 저장한 사진 파일을 지운다. (지우다 난 오류는 원래 오류에 붙여 둔다) */
+    static void deleteImage(java.nio.file.Path file,Exception cause){
+        try{java.nio.file.Files.deleteIfExists(file);}catch(java.io.IOException cleanup){cause.addSuppressed(cleanup);}
+    }
+    static String imagePath(java.nio.file.Path file){return file.toString().replace('\\','/');}
+    // ▲▲▲ [P 대표 사진 검사·저장 끝] ▲▲▲
     static PreparedStatement stmt(Connection c,String sql,Object... args)throws SQLException{
         var p=c.prepareStatement(sql);try{for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;}catch(SQLException e){p.close();throw e;}
     }
@@ -36,7 +66,9 @@ final class Operations {
     }
     static Object[] projectFields(String[] f,int offset)throws Exception{
         var start=LocalDate.parse(f[offset+4]);var end=LocalDate.parse(f[offset+5]);require(!end.isBefore(start),INVALID_INPUT,"종료일이 시작일보다 빠릅니다.");
-        return new Object[]{text(f[offset]),text(f[offset+1]),f[offset+2],money(f[offset+3]),Date.valueOf(start),Date.valueOf(end)};
+        // [#3] 화면뿐 아니라 서버에서도 과거 시작일을 막는다. (콘솔 클라이언트 포함, 등록·수정 공통)
+        require(!start.isBefore(LocalDate.now()),INVALID_INPUT,"시작일은 오늘 이후로 입력하세요.");
+        return new Object[]{text(f[offset],200,"제목"),text(f[offset+1],50,"카테고리"),longText(f[offset+2],"설명"),money(f[offset+3]),Date.valueOf(start),Date.valueOf(end)};
     }
     // ▼▼▼ [프로젝트 상태 자동 전환 시작] ▼▼▼
     /**
@@ -103,7 +135,7 @@ final class Operations {
     static String run(int t,String[] f,LoginUser u)throws Exception{
         if(t==11){
             require(f.length==4||f.length==5,FORMAT_ERROR,"필드 개수 오류");
-            String signupRole=f.length==5?f[4]:"SUPPORTER";
+            String signupRole=f.length==5?f[4].trim().toUpperCase(java.util.Locale.ROOT):"SUPPORTER"; // [S2] "maker " 같은 입력도 허용
             require("MAKER".equals(signupRole)||"SUPPORTER".equals(signupRole),INVALID_INPUT,"메이커 또는 서포터만 가입할 수 있습니다.");
             // 회원가입 실패 원인을 그대로 알려 준다. (SocketServer는 IllegalArgumentException을 "입력값을 확인하세요."로 바꾸므로 여기서 변환)
             try{AuthService.register(f[0],f[1],f[2],f[3],signupRole);}
@@ -196,7 +228,7 @@ final class Operations {
                     var file=java.nio.file.Files.createTempFile(dir,"reward-",jpeg?".jpg":".png");files.add(file);
                     java.nio.file.Files.write(file,bytes);path="reward-images/"+file.getFileName();
                 }
-                update(c,"INSERT INTO reward(project_id,reward_name,description,required_amount,total_quantity,remaining_quantity,image_path) VALUES (?,?,?,?,?,?,?)",id,text(f[i]),text(f[i+1]),money(f[i+2]),q,q,path);
+                update(c,"INSERT INTO reward(project_id,reward_name,description,required_amount,total_quantity,remaining_quantity,image_path) VALUES (?,?,?,?,?,?,?)",id,text(f[i],200,"리워드명"),longText(text(f[i+1]),"리워드 설명"),money(f[i+2]),q,q,path);
             }
             return "리워드 등록 완료";
         }catch(Exception e){for(var file:files)try{java.nio.file.Files.deleteIfExists(file);}catch(java.io.IOException x){e.addSuppressed(x);}throw e;}
@@ -220,16 +252,9 @@ final class Operations {
             case 2:{require(f.length==6||f.length==7,FORMAT_ERROR,"필드 개수 오류");var a=projectFields(f,0);
                 if(f.length==6) update(c,"INSERT INTO project (project_name,category,description,target_amount,start_date,end_date,maker_id,project_status) VALUES (?,?,?,?,?,?,?,'대기')",a[0],a[1],a[2],a[3],a[4],a[5],uid);
                 else {
-                    byte[] bytes=java.util.Base64.getDecoder().decode(f[6]);
-                    require(bytes.length>=8&&bytes.length<=10 * 1024 * 1024,INVALID_INPUT,"사진은 10 MiB 이하로 선택하세요.");
-                    boolean jpeg=(bytes[0]&255)==255&&(bytes[1]&255)==216&&(bytes[2]&255)==255;
-                    boolean png=java.util.Arrays.equals(java.util.Arrays.copyOf(bytes,8),new byte[]{(byte)137,80,78,71,13,10,26,10});
-                    require(jpeg||png,INVALID_INPUT,"JPG 또는 PNG 사진만 등록할 수 있습니다.");
-                    var dir=java.nio.file.Path.of("project-images");java.nio.file.Files.createDirectories(dir);
-                    var file=dir.resolve(java.util.UUID.randomUUID()+(jpeg?".jpg":".png"));
-                    try {java.nio.file.Files.write(file,bytes,java.nio.file.StandardOpenOption.CREATE_NEW);
-                        update(c,"INSERT INTO project (project_name,category,description,target_amount,start_date,end_date,maker_id,project_status,image_path) VALUES (?,?,?,?,?,?,?,'대기',?)",a[0],a[1],a[2],a[3],a[4],a[5],uid,file.toString().replace('\\','/'));
-                    }catch(Exception e){try{java.nio.file.Files.deleteIfExists(file);}catch(java.io.IOException cleanup){e.addSuppressed(cleanup);}throw e;}
+                    var file=saveProjectImage(f[6]); // [P] 검사·저장을 메서드로 (동작은 그대로)
+                    try{update(c,"INSERT INTO project (project_name,category,description,target_amount,start_date,end_date,maker_id,project_status,image_path) VALUES (?,?,?,?,?,?,?,'대기',?)",a[0],a[1],a[2],a[3],a[4],a[5],uid,imagePath(file));}
+                    catch(Exception e){deleteImage(file,e);throw e;}
                 }
                 try(var p=c.prepareStatement("SELECT LAST_INSERT_ID()");var r=p.executeQuery()){r.next();return r.getString(1);}
             }
@@ -239,6 +264,7 @@ final class Operations {
                 if(f.length==2){String column=switch(f[0]){case "제목"->"project_name";case "카테고리"->"category";case "상태"->"project_status";default->throw new Failure(INVALID_INPUT,"검색 조건 오류");};
                     return rows(c,select+" WHERE (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) AND "+column+(column.equals("project_name")?" LIKE ?":" = ?")+" ORDER BY project_id DESC LIMIT 50",uid,column.equals("project_name")?"%"+f[1]+"%":f[1]);}
                 arity(f,1);int id=positive(f[0]);if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
+                else require(exists(c,"SELECT 1 FROM project WHERE project_id=?",id),NOT_FOUND,"프로젝트 없음"); // [#13] 관리자도 없는 프로젝트는 NOT_FOUND
                 String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=project.project_id AND f.funding_status='후원완료'),0)";
                 String detail="SELECT project_id,project_name,category,description,target_amount,start_date,end_date,project_status,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(target_amount,0),2) AS achievement_pct,CASE WHEN EXISTS (SELECT 1 FROM project_like l WHERE l.project_id=project.project_id AND l.supporter_id=?) THEN 1 ELSE 0 END AS liked,(SELECT COUNT(*) FROM project_like lc WHERE lc.project_id=project.project_id) AS like_count FROM project";
                 return rows(c,detail+" WHERE project_id=?",uid,id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,description,required_amount,remaining_quantity FROM reward WHERE project_id=? ORDER BY reward_id LIMIT 50",id);
@@ -257,20 +283,29 @@ final class Operations {
                 require(removed==1,NOT_FOUND,"좋아요하지 않은 프로젝트입니다.");
                 return "좋아요 취소 완료";
             }
-            case 6:{arity(f,3);int id=positive(f[0]),rating=positive(f[1]);String content=text(f[2]);require(rating<=5,INVALID_INPUT,"별점 범위는 1~5입니다.");String state=project(c,id,u,false,true);
+            case 6:{arity(f,3);int id=positive(f[0]),rating=positive(f[1]);String content=longText(text(f[2]),"리뷰 내용");require(rating<=5,INVALID_INPUT,"별점 범위는 1~5입니다.");String state=project(c,id,u,false,true);
                 require((state.equals("성공")||state.equals("종료"))&&exists(c,"SELECT 1 FROM funding WHERE project_id=? AND supporter_id=? AND funding_status='후원완료'",id,uid),INVALID_STATE,"리뷰를 작성할 수 없는 상태입니다.");
                 if(exists(c,"SELECT 1 FROM project_review WHERE project_id=? AND supporter_id=?",id,uid))update(c,"UPDATE project_review SET rating=?,content=? WHERE project_id=? AND supporter_id=?",rating,content,id,uid);
                 else update(c,"INSERT INTO project_review(rating,content,project_id,supporter_id) VALUES (?,?,?,?)",rating,content,id,uid);return "리뷰 저장 완료";
             }
             case 7: case 8: case 9:{
                 if(t==8&&f.length>0&&f[0].equals("images-v1"))return registerRewardImages(c,f,u);
-                if(t==8)require(f.length>=5&&(f.length-1)%4==0,FORMAT_ERROR,"리워드 필드 개수 오류");else arity(f,t==7?7:1);
+                if(t==8)require(f.length>=5&&(f.length-1)%4==0,FORMAT_ERROR,"리워드 필드 개수 오류");else if(t==7)require(f.length==7||f.length==8,FORMAT_ERROR,"필드 개수 오류"); // [P] 8번째 칸 = 새 대표 사진(선택)
+                else arity(f,1);
                 int id=positive(f[0]);require("대기".equals(project(c,id,u,true,true)),INVALID_STATE,"대기 중인 프로젝트만 처리할 수 있습니다.");
                 String last=MakerService.findLastApprovalAction(c,id);
                 require(last==null||last.equals("거절"),INVALID_STATE,"이미 신청했거나 처리된 프로젝트입니다.");
-                if(t==7){var a=projectFields(f,1);update(c,"UPDATE project SET project_name=?,category=?,description=?,target_amount=?,start_date=?,end_date=? WHERE project_id=?",a[0],a[1],a[2],a[3],a[4],a[5],id);return "프로젝트 수정 완료";}
+                if(t==7){var a=projectFields(f,1);
+                    if(f.length==7) update(c,"UPDATE project SET project_name=?,category=?,description=?,target_amount=?,start_date=?,end_date=? WHERE project_id=?",a[0],a[1],a[2],a[3],a[4],a[5],id);
+                    else {
+                        // [P] 새 사진: 모든 검사를 통과한 뒤에 파일을 쓰고, image_path도 함께 바꾼다. 예전 사진 파일은 지우지 않는다. (커밋 실패 시 사진이 사라지지 않게)
+                        var file=saveProjectImage(f[7]);
+                        try{update(c,"UPDATE project SET project_name=?,category=?,description=?,target_amount=?,start_date=?,end_date=?,image_path=? WHERE project_id=?",a[0],a[1],a[2],a[3],a[4],a[5],imagePath(file),id);}
+                        catch(Exception e){deleteImage(file,e);throw e;}
+                    }
+                    return f.length==8?"프로젝트 수정 완료 (대표 사진 변경)":"프로젝트 수정 완료";}
                 if(t==8){for(int i=1;i<f.length;i+=4){int qty=Integer.parseInt(f[i+3]);require(qty>=0,INVALID_INPUT,"수량은 0 이상이어야 합니다.");Integer q=qty==0?null:qty;
-                    update(c,"INSERT INTO reward(project_id,reward_name,description,required_amount,total_quantity,remaining_quantity) VALUES (?,?,?,?,?,?)",id,text(f[i]),text(f[i+1]),money(f[i+2]),q,q);}return "리워드 등록 완료";}
+                    update(c,"INSERT INTO reward(project_id,reward_name,description,required_amount,total_quantity,remaining_quantity) VALUES (?,?,?,?,?,?)",id,text(f[i],200,"리워드명"),longText(text(f[i+1]),"리워드 설명"),money(f[i+2]),q,q);}return "리워드 등록 완료";}
                 require(exists(c,"SELECT COUNT(*) FROM reward WHERE project_id=? HAVING COUNT(*)>=2 AND SUM(total_quantity>0)>=1",id),REWARD_CONDITION,"리워드 2개 이상, 수량 한정 리워드 1개 이상 필요");
                 String action=last==null?"신청":"재신청";update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,NULL)",id,uid,action);return "승인 "+action+" 완료";
             }
@@ -351,6 +386,7 @@ final class Operations {
                 // 프로젝트 상세 화면의 평균 별점과 리뷰 목록. 권한은 상세 조회(TYPE 3)와 같다. (비로그인은 공개 프로젝트만)
                 if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
+                else require(exists(c,"SELECT 1 FROM project WHERE project_id=?",id),NOT_FOUND,"프로젝트 없음"); // [#13]
                 // 작성자 이름은 첫 글자와 마지막 글자만 남기고 가운데를 *로 가린다. (예: 이서포터 → 이**터, 홍길 → 홍*)
                 String masked="CASE WHEN CHAR_LENGTH(u.name)<=1 THEN u.name WHEN CHAR_LENGTH(u.name)=2 THEN CONCAT(LEFT(u.name,1),'*') ELSE CONCAT(LEFT(u.name,1),REPEAT('*',CHAR_LENGTH(u.name)-2),RIGHT(u.name,1)) END";
                 return rows(c,"SELECT ROUND(AVG(rating),1) AS avg_rating,COUNT(*) AS review_count FROM project_review WHERE project_id=?",id)
@@ -379,7 +415,10 @@ final class Operations {
                     require(!currentPassword.isBlank()&&!newPassword.isBlank()&&!confirmPassword.isBlank(),INVALID_INPUT,"비밀번호를 변경하려면 현재 비밀번호, 새 비밀번호, 새 비밀번호 확인을 모두 입력하세요.");
                     require(newPassword.equals(confirmPassword),INVALID_INPUT,"새 비밀번호와 비밀번호 확인이 일치하지 않습니다.");
                     require(newPassword.length()>=8&&newPassword.length()<=72,INVALID_INPUT,"새 비밀번호는 8~72자로 입력하세요.");
-                    AuthService.changePassword(c,uid,currentPassword,newPassword);
+                    // [#5] "현재 비밀번호가 일치하지 않습니다." 같은 실패 이유를 그대로 알려 준다. (회원가입 t==11과 같은 방식)
+                    try{AuthService.changePassword(c,uid,currentPassword,newPassword);}
+                    catch(NumberFormatException e){throw e;}
+                    catch(IllegalArgumentException e){throw new Failure(INVALID_INPUT,e.getMessage()==null||e.getMessage().isBlank()?"입력값을 확인하세요.":e.getMessage());}
                 }
 
                 int changed=update(c,"UPDATE users SET name=?, phone_number=?, bio=? WHERE id=?",newName,phone,bio,uid);

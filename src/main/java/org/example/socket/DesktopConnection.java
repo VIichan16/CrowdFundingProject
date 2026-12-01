@@ -22,10 +22,10 @@ final class DesktopConnection {
             }
 
             long started = System.nanoTime();
-            System.out.printf("[CLIENT -> SERVER] TYPE=0x%04X CODE=0x0000 LENGTH=%d%n", t, body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
+            System.out.printf("[CLIENT -> SERVER] TYPE=0x%02X CODE=0x00 LENGTH=%d%n", t, body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length);
             new Packet(t, Packet.REQUEST, body).write(out);
             Packet p = Packet.read(in);
-            if(p != null) System.out.printf("[SERVER -> CLIENT] TYPE=0x%04X CODE=0x%04X LENGTH=%d RESULT=%s TIME=%.2f ms%n", p.type(), p.code(), p.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length, p.code()==Packet.SUCCESS?"SUCCESS":"ERROR", (System.nanoTime()-started)/1e6);
+            if(p != null) System.out.printf("[SERVER -> CLIENT] TYPE=0x%02X CODE=0x%02X LENGTH=%d RESULT=%s TIME=%.2f ms%n", p.type(), p.code(), p.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length, p.code()==Packet.SUCCESS?"SUCCESS":"ERROR", (System.nanoTime()-started)/1e6);
 
             if (p == null || p.type() != t) {
                 throw new IOException("서버 연결이 종료되었거나 응답 형식이 다릅니다.");

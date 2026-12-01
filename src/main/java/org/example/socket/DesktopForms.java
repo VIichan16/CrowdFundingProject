@@ -137,9 +137,9 @@ abstract class DesktopForms extends DesktopAccount {
                     File selectedImage = ModernUi.chooseImage(this);
                 if (selectedImage == null) return;
                     try (var input = java.nio.file.Files.newInputStream(selectedImage.toPath())) {
-                        byte[] bytes = input.readNBytes(10 * 1024 * 1024 + 1);
-                        if (bytes.length > 10 * 1024 * 1024) {
-                            throw new IOException("사진은 10 MiB 이하로 줄여 주세요.");
+                        byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);
+                        if (bytes.length > 2 * 1024 * 1024) { // [#4] 서버·패킷 한도와 같은 2 MiB
+                            throw new IOException("사진은 2 MiB 이하로 줄여 주세요.");
                         }
                         ImageIcon icon = new ImageIcon(bytes);
                         if (icon.getIconWidth() <= 0 || icon.getIconHeight() <= 0) {
@@ -253,10 +253,10 @@ abstract class DesktopForms extends DesktopAccount {
                 if (selectedImage == null) return;
 
                 try (var input = java.nio.file.Files.newInputStream(selectedImage.toPath())) {
-                    byte[] bytes = input.readNBytes(10 * 1024 * 1024 + 1);
+                    byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);
 
-                    if (bytes.length > 10 * 1024 * 1024) {
-                        throw new IOException("사진은 10 MiB 이하로 줄여 주세요.");
+                    if (bytes.length > 2 * 1024 * 1024) { // [#4] 서버·패킷 한도와 같은 2 MiB
+                        throw new IOException("사진은 2 MiB 이하로 줄여 주세요.");
                     }
 
                     ImageIcon icon = new ImageIcon(bytes);
@@ -522,6 +522,16 @@ abstract class DesktopForms extends DesktopAccount {
                 return;
             }
 
+            // [S1] 회원가입에 성공하면 로그인 화면으로 이동하고 가입한 아이디를 채워 둔다.
+            if (t == 11 && p.code() == Packet.SUCCESS) {
+                String signedUpId = values.get(0);
+                page(1);
+                if (!fields.isEmpty() && fields.get(0) instanceof JTextField idField) idField.setText(signedUpId);
+                status.setText("회원가입이 완료되었습니다. 비밀번호를 입력해 로그인하세요.");
+                JOptionPane.showMessageDialog(this, "회원가입이 완료되었습니다.\n가입한 아이디로 로그인하세요.", "회원가입 완료", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+
             if ((t == 7 || t == 8 || t == 9 || t == 12) && type != t) return;
             if (t == 9 && p.code() == Packet.SUCCESS) {
                 render(p, requestType);
@@ -532,6 +542,8 @@ abstract class DesktopForms extends DesktopAccount {
             render(p, requestType);
 
             if (t == 7 && p.code() == Packet.SUCCESS) { page(7); JOptionPane.showMessageDialog(this, p.body()); }
+            // [P] 수정이 거절되면 이유(사진 크기·형식 등)를 팝업으로도 보여 준다.
+            if (t == 7 && p.code() != Packet.SUCCESS) JOptionPane.showMessageDialog(this, p.body(), "프로젝트 수정 실패", JOptionPane.WARNING_MESSAGE);
             if (t == 1 || (p.code() == Packet.SUCCESS && (t == 2 || t == 7 || t == 13))) {
                 refresh();
             }
