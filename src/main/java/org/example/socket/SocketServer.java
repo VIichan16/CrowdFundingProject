@@ -51,7 +51,7 @@ public final class SocketServer {
                 boolean kick=false; // [강제 로그아웃] 응답을 보낸 뒤 연결을 끊는다.
 
                 try{
-                    if(p.code()!=REQUEST||p.type()<1||p.type()>26) // [강제 로그아웃] TYPE 26 = 세션 확인
+                    if(p.code()!=REQUEST||p.type()<1||p.type()>30) // [강제 로그아웃] TYPE 26 = 세션 확인
                         throw new Operations.Failure(FORMAT_ERROR,"TYPE 또는 CODE 오류");
 
                     String[] fields=p.body().isEmpty()?new String[0]:p.body().split("\t",-1);

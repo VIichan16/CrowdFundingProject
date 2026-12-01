@@ -20,6 +20,30 @@ import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopMaker extends DesktopResults {
     DesktopMaker(int port) { super(port); }
+    void openDeletionCenter() {
+        if(busy || !"MAKER".equals(role)) return;
+        request(12,"",result->{
+            if(result.code()!=Packet.SUCCESS){JOptionPane.showMessageDialog(this,result.body());return;}
+            JComboBox<MakerProject> choices=new JComboBox<>();
+            for(String line:result.body().split("\n")) {
+                String[] d=line.split("\t",-1);
+                if(d.length<9 || !d[0].matches("[0-9]+"))continue;
+                choices.addItem(new MakerProject(d[0],unescapeCell(d[1]),d[2],d[3],new String[]{d[1],d[2],d[4],d[5],d[6],d[7]},d[8]));
+            }
+            JDialog dialog=new JDialog(this,"프로젝트 삭제 관리",true);
+            JPanel root=new JPanel(new BorderLayout(10,10));
+            JPanel top=new JPanel(new BorderLayout(8,8));
+            JButton submit=new FlatButton("삭제 요청"); top.add(choices,BorderLayout.CENTER);top.add(submit,BorderLayout.EAST);
+            DefaultTableModel model=new DefaultTableModel(new String[]{"요청번호","프로젝트번호","프로젝트","상태","요청사유","처리사유","요청일","처리일"},0){public boolean isCellEditable(int r,int c){return false;}};
+            JTable table=new JTable(model);table.setRowHeight(32);
+            Runnable load=()->{if(busy||!"MAKER".equals(role))return;request(28,"",p->{if(p.code()!=Packet.SUCCESS){JOptionPane.showMessageDialog(dialog,p.body());return;}model.setRowCount(0);String[] lines=p.body().split("\n");for(int i=1;i<lines.length;i++){String[] d=lines[i].split("\t",-1);if(d.length!=8)continue;for(int j=0;j<d.length;j++)d[j]=unescapeCell(d[j]);model.addRow(d);}});};
+            JButton reload=new FlatButton("처리 결과 새로고침");reload.addActionListener(e->load.run());
+            submit.addActionListener(e->{if(busy||!"MAKER".equals(role))return;MakerProject selected=(MakerProject)choices.getSelectedItem();if(selected==null)return;String reason=JOptionPane.showInputDialog(dialog,"삭제 요청 사유 (500자 이하)");if(reason==null||reason.isBlank()||reason.length()>500||reason.matches("(?s).*[\\t\\r\\n].*"))return;if(JOptionPane.showConfirmDialog(dialog,"삭제를 요청하시겠습니까? 관리자 승인 후 목록에서 삭제되며 진행 중 후원은 시스템에서 취소됩니다. 실제 환불은 별도 처리해야 합니다.","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;if(busy||!"MAKER".equals(role))return;request(27,selected.id()+"\t"+reason,p->{JOptionPane.showMessageDialog(dialog,p.body());SwingUtilities.invokeLater(load);});});
+            root.setBorder(BorderFactory.createEmptyBorder(20,20,20,20));root.add(top,BorderLayout.NORTH);root.add(ModernUi.scroll(table),BorderLayout.CENTER);root.add(reload,BorderLayout.SOUTH);
+            dialog.setContentPane(root);dialog.setSize(1050,480);dialog.setLocationRelativeTo(this);dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+            SwingUtilities.invokeLater(load);dialog.setVisible(true);if(!busy)refresh();
+        });
+    }
     void loadMakerProjects(JComboBox<MakerProject> choices) {
         loadMakerProjects(choices, null, null);
     }

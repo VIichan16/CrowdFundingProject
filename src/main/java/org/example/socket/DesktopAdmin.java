@@ -28,6 +28,7 @@ abstract class DesktopAdmin extends DesktopCatalog {
         JTabbedPane tabs = new JTabbedPane(JTabbedPane.LEFT);
         tabs.addTab("회원 관리", adminTable(dialog, 24, new String[]{"회원 번호","아이디","이름","전화번호","권한","상태"}));
         tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유","서포터 수"}));
+        tabs.addTab("삭제 요청", adminTable(dialog, 29, new String[]{"요청번호","프로젝트번호","프로젝트","상태","요청사유","처리사유","요청일","처리일"}));
         tabs.addTab("승인 관리", adminTable(dialog, 16, new String[]{"번호","프로젝트","카테고리","상태"}));
         JPanel adminRoot = new JPanel(new BorderLayout(0, 12));
         adminRoot.setBackground(Color.WHITE);
@@ -79,7 +80,7 @@ abstract class DesktopAdmin extends DesktopCatalog {
         };
         JButton reload=new FlatButton("새로고침"); reload.addActionListener(e->load.run());
         JPanel top=new JPanel(new BorderLayout(8,8));
-        JLabel title=new JLabel(type==24?"회원 관리":type==14?"펀딩 관리 (최근 50개)":"승인 대기 프로젝트");
+        JLabel title=new JLabel(type==24?"회원 관리":type==14?"펀딩 관리 (최근 50개)":type==29?"삭제 요청 관리":"승인 대기 프로젝트");
         title.setFont(new Font("SansSerif",Font.BOLD,24));
         top.add(title,BorderLayout.NORTH); top.add(search,BorderLayout.CENTER); top.add(reload,BorderLayout.EAST);
         search.setToolTipText("검색어 입력");
@@ -88,7 +89,7 @@ abstract class DesktopAdmin extends DesktopCatalog {
             public void insertUpdate(DocumentEvent e){filter();} public void removeUpdate(DocumentEvent e){filter();} public void changedUpdate(DocumentEvent e){filter();}
         });
         JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT));
-        String[] labels=type==24?new String[]{"상세 정보","이용 정지","정지 해제","강제 탈퇴"}:type==14?new String[]{"후원 상세"}:new String[]{"프로젝트 상세","승인","거절"};
+        String[] labels=type==24?new String[]{"상세 정보","이용 정지","정지 해제","강제 탈퇴"}:type==14?new String[]{"후원 상세","프로젝트 삭제"}:type==29?new String[]{"삭제 승인","삭제 거절"}:new String[]{"프로젝트 상세","승인","거절"};
         for(String label:labels){
             JButton b=new FlatButton(label); if(label.equals("강제 탈퇴") || label.equals("승인")) primary(b); actions.add(b);
             b.addActionListener(e->{
@@ -96,6 +97,15 @@ abstract class DesktopAdmin extends DesktopCatalog {
                 if (busy) { info.setText("서버 처리 중입니다. 잠시 후 다시 시도하세요."); return; }
                 int view=table.getSelectedRow(); if(view<0){JOptionPane.showMessageDialog(dialog,"항목을 선택하세요.");return;}
                 int row=table.convertRowIndexToModel(view); String id=model.getValueAt(row,0).toString();
+                if(label.equals("프로젝트 삭제") || type==29){
+                    String projectId=type==29?model.getValueAt(row,1).toString():id;
+                    String action=type==29?(label.equals("삭제 승인")?"승인":"거절"):"삭제";
+                    String reason=JOptionPane.showInputDialog(dialog,"메이커에게 전달할 처리 사유 (500자 이하)");
+                    if(reason==null||reason.isBlank()||reason.length()>500||reason.matches("(?s).*[\\t\\r\\n].*"))return;
+                    if(JOptionPane.showConfirmDialog(dialog,label+" 처리하시겠습니까? 삭제 시 후원 기록은 보존되며 진행 중 후원은 시스템에서 취소됩니다. 실제 환불은 별도 처리해야 합니다.","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;
+                    if(busy||!"ADMIN".equals(role))return;
+                    request(30,projectId+"\t"+action+"\t"+reason,result->{JOptionPane.showMessageDialog(dialog,result.body());if(result.code()==Packet.SUCCESS)load.run();});return;
+                }
                 if(label.equals("후원 상세")){openAdminFundingDialog(id,dialog);return;}
                 if(label.equals("프로젝트 상세")){openProject(id,model.getValueAt(row,1).toString(),dialog);return;}
                 if(label.equals("상세 정보")){

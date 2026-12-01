@@ -19,6 +19,7 @@ import static org.example.socket.DesktopWidgets.*;
 import static org.example.socket.DesktopPages.*;
 
 abstract class DesktopNavigation extends DesktopAdmin {
+    abstract void openDeletionCenter();
     DesktopNavigation(int port) { super(port); }
     void menu() {
         pending.setVisible(false);
@@ -46,6 +47,7 @@ abstract class DesktopNavigation extends DesktopAdmin {
             else page(t);
         });
 
+        if ("MAKER".equals(role)) button("프로젝트 삭제 관리", this::openDeletionCenter);
         if ("ADMIN".equals(role)) button("관리자 센터", this::openAdminCenter);
 
         if (!role.isEmpty()) {
@@ -183,7 +185,7 @@ abstract class DesktopNavigation extends DesktopAdmin {
             if (busy) return;
 
             File selectedImage = ModernUi.chooseImage(this);
-                if (selectedImage == null) return;
+            if (selectedImage == null) return;
 
             try (var input = java.nio.file.Files.newInputStream(selectedImage.toPath())) {
                 byte[] bytes = input.readNBytes(2 * 1024 * 1024 + 1);

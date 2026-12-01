@@ -9,7 +9,7 @@ import static org.example.common.AppSupport.*;
 
 public class DatabaseInitializer {
     private static final String[] RESET_TABLES = {
-        "approval_history", "project_review", "project_like",
+        "project_deletion_history", "approval_history", "project_review", "project_like",
         "funding", "reward", "project", "shipping_address", "users"
     };
 
@@ -177,6 +177,7 @@ public class DatabaseInitializer {
         try (Connection conn = DBConnection.getConnection();
              Statement st = conn.createStatement()) {
 
+            org.example.socket.ProjectDeletion.ensureTable(conn);
             st.execute("SET FOREIGN_KEY_CHECKS = 0");
 
             try {

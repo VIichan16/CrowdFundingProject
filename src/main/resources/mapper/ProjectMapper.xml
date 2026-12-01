@@ -26,6 +26,7 @@
                          WHERE f.project_id = p.project_id AND f.funding_status = '후원완료'), 0) AS pledged_amount
         FROM project p
         <where>
+            NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료') AND
             (p.project_status IN ('진행중', '성공', '종료', '실패') OR p.maker_id = #{viewerId})
             <if test="category != null and category != ''">
                 AND p.category = #{category}

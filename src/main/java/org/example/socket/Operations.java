@@ -56,6 +56,7 @@ final class Operations {
         var waiting=new java.util.ArrayList<Integer>();
         try(var ps=stmt(c,"SELECT p.project_id FROM project p WHERE p.maker_id=? AND p.project_status='대기' AND NOT EXISTS (SELECT 1 FROM funding f WHERE f.project_id=p.project_id) ORDER BY p.project_id FOR UPDATE",makerId);var rs=ps.executeQuery()){while(rs.next())waiting.add(rs.getInt(1));}
         for(int pid:waiting){
+            update(c,"UPDATE project_deletion_history SET state='삭제 완료',decision_reason='회원 강제 탈퇴에 따른 삭제',decided_at=CURRENT_TIMESTAMP WHERE project_id=? AND state='대기'",pid);
             update(c,"DELETE FROM approval_history WHERE project_id=?",pid);
             update(c,"DELETE FROM reward WHERE project_id=?",pid);
             update(c,"DELETE FROM project WHERE project_id=?",pid); // 좋아요·리뷰는 ON DELETE CASCADE
@@ -93,7 +94,7 @@ final class Operations {
     }
     static boolean visible(String status){return java.util.Set.of("진행중","성공","종료","실패").contains(status);}
     static String project(Connection c,int id,LoginUser u,boolean owner,boolean lock)throws Exception{
-        try(var p=stmt(c,"SELECT maker_id,project_status FROM project WHERE project_id=?"+(lock?" FOR UPDATE":""),id);var r=p.executeQuery()){
+        try(var p=stmt(c,"SELECT maker_id,project_status FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')"+(lock?" FOR UPDATE":""),id);var r=p.executeQuery()){
             require(r.next(),NOT_FOUND,"프로젝트 없음"); boolean own=r.getLong(1)==u.getId();String status=r.getString(2);
             require(owner?own:(own||visible(status)),PERMISSION_DENIED,"프로젝트 접근 권한 없음");return status;
         }
@@ -194,16 +195,16 @@ final class Operations {
             int id=positive(f[0]);
             closeExpiredProjects();
             try(var c=DBConnection.getConnection()){
-                require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),NOT_FOUND,"공개된 프로젝트가 아닙니다.");
+                require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND project_status IN ('진행중','성공','종료','실패')",id),NOT_FOUND,"공개된 프로젝트가 아닙니다.");
                 String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=project.project_id AND f.funding_status='후원완료'),0)";
                 String detail="SELECT project_id,project_name,category,description,target_amount,start_date,end_date,project_status,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(target_amount,0),2) AS achievement_pct,0 AS liked,(SELECT COUNT(*) FROM project_like lc WHERE lc.project_id=project.project_id) AS like_count FROM project";
                 return rows(c,detail+" WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,description,required_amount,remaining_quantity FROM reward WHERE project_id=? ORDER BY reward_id LIMIT 50",id);
             }
         }
         if(u==null && t!=17 && t!=18 && t!=23)require(false,PERMISSION_DENIED,"로그인이 필요합니다.");
-        if(t==2||t==7||t==8||t==9||t==12)require("MAKER".equals(u.getRole()),PERMISSION_DENIED,"메이커 전용입니다.");
+        if(t==27||t==28||t==2||t==7||t==8||t==9||t==12)require("MAKER".equals(u.getRole()),PERMISSION_DENIED,"메이커 전용입니다.");
         if(t==4||t==5||t==6||t==10||t==20||t==21||t==22)require("SUPPORTER".equals(u.getRole()),PERMISSION_DENIED,"후원자 전용입니다.");
-        if(t==13||t==14||t==24||t==25) require("ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
+        if(t==29||t==30||t==13||t==14||t==24||t==25) require("ADMIN".equals(u.getRole()),PERMISSION_DENIED,"관리자 전용입니다.");
         closeExpiredProjects(); // 로그인·권한 확인을 통과한 요청은 처리 전에 만료 프로젝트를 먼저 정리한다.
         try(var c=DBConnection.getConnection()){
             if(t==4){arity(f,3);int id=positive(f[0]),rid=positive(f[1]),qty=positive(f[2]);project(c,id,u,false,false);
@@ -212,6 +213,7 @@ final class Operations {
                 require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"메이커 계정이 이용 제한 상태라 지금은 후원할 수 없습니다.");
                 try{return FundingService.applyReward(c,u.getId(),id,rid,qty).toPlainString();}catch(BusinessException e){throw new Failure(INVALID_STATE,e.getMessage());}
             }
+            if(t==25 || (t>=27 && t<=30)) ProjectDeletion.ensureTable(c);
             c.setAutoCommit(false);
             try{String result=execute(c,t,f,u);c.commit();return result;}catch(Exception e){try{c.rollback();}catch(SQLException r){e.addSuppressed(r);}throw e;}
         }
@@ -272,6 +274,7 @@ final class Operations {
     static String execute(Connection c,int t,String[] f,LoginUser u)throws Exception{
         long uid=u==null?-1:u.getId();
         switch(t){
+            case 27: case 28: case 29: case 30: return ProjectDeletion.execute(c,t,f,u);
             case 24: {
                 arity(f,0);
                 return rows(c,"SELECT id,login_id,name,phone_number,role,status FROM users ORDER BY id DESC");
@@ -307,11 +310,11 @@ final class Operations {
             }
             case 3:{
                 String select="SELECT project_id,project_name,category,target_amount,start_date,end_date,project_status FROM project";
-                if(f.length==0)return rows(c,select+" WHERE maker_id=? OR project_status IN ('진행중','성공','종료','실패') ORDER BY project_id DESC LIMIT 50",uid);
+                if(f.length==0)return rows(c,select+" WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) ORDER BY project_id DESC LIMIT 50",uid);
                 if(f.length==2){String column=switch(f[0]){case "제목"->"project_name";case "카테고리"->"category";case "상태"->"project_status";default->throw new Failure(INVALID_INPUT,"검색 조건 오류");};
-                    return rows(c,select+" WHERE (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) AND "+column+(column.equals("project_name")?" LIKE ?":" = ?")+" ORDER BY project_id DESC LIMIT 50",uid,column.equals("project_name")?"%"+f[1]+"%":f[1]);}
+                    return rows(c,select+" WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) AND "+column+(column.equals("project_name")?" LIKE ?":" = ?")+" ORDER BY project_id DESC LIMIT 50",uid,column.equals("project_name")?"%"+f[1]+"%":f[1]);}
                 arity(f,1);int id=positive(f[0]);if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
-                else require(exists(c,"SELECT 1 FROM project WHERE project_id=?",id),NOT_FOUND,"프로젝트 없음"); // [#13] 관리자도 없는 프로젝트는 NOT_FOUND
+                else require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')",id),NOT_FOUND,"프로젝트 없음"); // [#13] 관리자도 없는 프로젝트는 NOT_FOUND
                 String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=project.project_id AND f.funding_status='후원완료'),0)";
                 String detail="SELECT project_id,project_name,category,description,target_amount,start_date,end_date,project_status,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(target_amount,0),2) AS achievement_pct,CASE WHEN EXISTS (SELECT 1 FROM project_like l WHERE l.project_id=project.project_id AND l.supporter_id=?) THEN 1 ELSE 0 END AS liked,(SELECT COUNT(*) FROM project_like lc WHERE lc.project_id=project.project_id) AS like_count FROM project";
                 return rows(c,detail+" WHERE project_id=?",uid,id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,description,required_amount,remaining_quantity FROM reward WHERE project_id=? ORDER BY reward_id LIMIT 50",id);
@@ -323,7 +326,7 @@ final class Operations {
             case 20:{arity(f,0);
                 // 로그인한 서포터 본인이 누른 좋아요만 최신순으로 조회한다. 마지막 열 project_id는 GUI의 상세 보기·좋아요 취소용.
                 String amount="COALESCE((SELECT SUM(fd.funding_amount) FROM funding fd WHERE fd.project_id=p.project_id AND fd.funding_status='후원완료'),0)";
-                return rows(c,"SELECT p.project_name AS 프로젝트명,p.category AS 카테고리,p.project_status AS 상태,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS 달성률,DATE_FORMAT(l.created_at,'%Y-%m-%d') AS 좋아요날짜,p.project_id AS project_id FROM project_like l JOIN project p ON p.project_id=l.project_id WHERE l.supporter_id=? ORDER BY l.created_at DESC,l.like_id DESC LIMIT 50",uid);
+                return rows(c,"SELECT p.project_name AS 프로젝트명,p.category AS 카테고리,p.project_status AS 상태,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS 달성률,DATE_FORMAT(l.created_at,'%Y-%m-%d') AS 좋아요날짜,p.project_id AS project_id FROM project_like l JOIN project p ON p.project_id=l.project_id WHERE l.supporter_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료') ORDER BY l.created_at DESC,l.like_id DESC LIMIT 50",uid);
             }
             case 21:{arity(f,1);int id=positive(f[0]);
                 int removed=update(c,"DELETE FROM project_like WHERE project_id=? AND supporter_id=?",id,uid);
@@ -373,12 +376,12 @@ final class Operations {
             }
             case 10:{arity(f,0);return rows(c,"SELECT p.project_name AS 프로젝트명,r.reward_name AS 리워드명,f.quantity AS 후원수량,f.funding_amount AS 후원금액,f.funding_date AS 후원일시,f.funding_status AS 후원상태,p.project_id AS project_id,f.funding_id AS funding_id,CASE WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN 1 ELSE 0 END AS review_allowed,"
                     // [17 후원 내역] 맨 뒤 2칸 추가: 프로젝트 진행/마감, 리뷰 작성 여부. 0~8번 칸 순서는 그대로 둔다. (GUI 4곳이 칸 번호로 읽음)
-                    +"CASE p.project_status WHEN '진행중' THEN '진행중' WHEN '성공' THEN '마감(성공)' WHEN '실패' THEN '마감(실패)' WHEN '종료' THEN '마감' ELSE p.project_status END AS 펀딩상태,"
+                    +"CASE WHEN NOT (NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료')) THEN '삭제됨' ELSE CASE p.project_status WHEN '진행중' THEN '진행중' WHEN '성공' THEN '마감(성공)' WHEN '실패' THEN '마감(실패)' WHEN '종료' THEN '마감' ELSE p.project_status END END AS 펀딩상태,"
                     +"CASE WHEN EXISTS (SELECT 1 FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) THEN '작성 완료' WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN '작성 가능' ELSE '작성 불가' END AS 리뷰작성,"
                     // [14'] 맨 뒤 11번 칸: 상세 화면이 "내가 고른 리워드"를 알아내는 데 쓴다. (화면에서는 숨김)
                     +"f.reward_id AS reward_id "
                     +"FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
-            case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
+            case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료') ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
                 return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
                     // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
                     +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
@@ -394,12 +397,12 @@ final class Operations {
                 if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"탈퇴·정지된 메이커의 프로젝트는 승인할 수 없습니다. 거절하거나 정지 해제 후 승인하세요.");
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
-            case 14:{if(f.length==0)return summary(c,"",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+            case 14:{if(f.length==0)return summary(c," WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료')",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
             case 15:{arity(f,0);
                 // [④ 서포터·배송지] 기본 배송지 5칸을 맨 뒤에 붙인다. (없으면 빈 칸, 기존 6칸 화면은 그대로 동작)
                 return rows(c,"SELECT u.id,u.login_id,u.name,u.role,u.phone_number,u.bio,a.recipient_name,a.recipient_phone,a.postal_code,a.base_address,a.detail_address FROM users u LEFT JOIN shipping_address a ON a.address_id=(SELECT MIN(d.address_id) FROM shipping_address d WHERE d.user_id=u.id AND d.is_default=TRUE) WHERE u.id=?",uid);}
             case 17:{arity(f,2);int id=positive(f[0]), rid=positive(f[1]);
-                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
+                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
                 String stored;
                 try(var stmt=stmt(c,"SELECT image_path FROM reward WHERE project_id=? AND reward_id=?",id,rid);var rs=stmt.executeQuery()){
@@ -424,7 +427,7 @@ final class Operations {
                     }
                 }throw new Failure(NOT_FOUND,"등록된 리워드 사진이 없습니다.");}
             case 18:{arity(f,1);int id=positive(f[0]);
-                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
+                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
                 String path;try(var p=stmt(c,"SELECT image_path FROM project WHERE project_id=?",id);var r=p.executeQuery()){require(r.next(),NOT_FOUND,"프로젝트 없음");path=r.getString(1);}
                 require(path!=null&&path.matches("project-images/[A-Za-z0-9_-]+[.](jpg|png)"),NOT_FOUND,"등록된 대표 사진이 없습니다.");
@@ -433,9 +436,9 @@ final class Operations {
             }
             case 23:{arity(f,1);int id=positive(f[0]);
                 // 프로젝트 상세 화면의 평균 별점과 리뷰 목록. 권한은 상세 조회(TYPE 3)와 같다. (비로그인은 공개 프로젝트만)
-                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
+                if(u==null){require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND project_status IN ('진행중','성공','종료','실패')",id),PERMISSION_DENIED,"공개된 프로젝트가 아닙니다.");}
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
-                else require(exists(c,"SELECT 1 FROM project WHERE project_id=?",id),NOT_FOUND,"프로젝트 없음"); // [#13]
+                else require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')",id),NOT_FOUND,"프로젝트 없음"); // [#13]
                 // 작성자 이름은 첫 글자와 마지막 글자만 남기고 가운데를 *로 가린다. (예: 이서포터 → 이**터, 홍길 → 홍*)
                 String masked="CASE WHEN CHAR_LENGTH(u.name)<=1 THEN u.name WHEN CHAR_LENGTH(u.name)=2 THEN CONCAT(LEFT(u.name,1),'*') ELSE CONCAT(LEFT(u.name,1),REPEAT('*',CHAR_LENGTH(u.name)-2),RIGHT(u.name,1)) END";
                 return rows(c,"SELECT ROUND(AVG(rating),1) AS avg_rating,COUNT(*) AS review_count FROM project_review WHERE project_id=?",id)
