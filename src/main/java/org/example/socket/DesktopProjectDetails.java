@@ -603,6 +603,7 @@ abstract class DesktopProjectDetails extends DesktopAdminActions {
                                 } else {
                                     JOptionPane.showMessageDialog(dialog, result.body(),
                                             "후원 실패", JOptionPane.WARNING_MESSAGE);
+                                    if (dialog.isDisplayable() && reloadDetailRef[0] != null) reloadDetailRef[0].run();
                                 }
                             });
                         });

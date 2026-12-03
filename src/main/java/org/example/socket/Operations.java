@@ -233,6 +233,11 @@ final class Operations {
         else update(c,"UPDATE shipping_address SET recipient_name=?,recipient_phone=?,postal_code=?,base_address=?,detail_address=? WHERE address_id=? AND user_id=?",recipient,rPhone,postal,base,detail,addressId,uid);
     }
     // ▲▲▲ [④ 서포터·배송지 끝] ▲▲▲
+    static String projectReviews(Connection c,int id) throws SQLException {
+                String masked="CASE WHEN CHAR_LENGTH(u.name)<=1 THEN u.name WHEN CHAR_LENGTH(u.name)=2 THEN CONCAT(LEFT(u.name,1),'*') ELSE CONCAT(LEFT(u.name,1),REPEAT('*',CHAR_LENGTH(u.name)-2),RIGHT(u.name,1)) END";
+                return rows(c,"SELECT ROUND(AVG(rating),1) AS avg_rating,COUNT(*) AS review_count FROM project_review WHERE project_id=?",id)
+                        +"\n\n"+rows(c,"SELECT "+masked+" AS 작성자,rv.rating AS 별점,rv.content AS 내용,DATE_FORMAT(rv.created_at,'%Y-%m-%d') AS 작성일 FROM project_review rv JOIN users u ON u.id=rv.supporter_id WHERE rv.project_id=? ORDER BY rv.review_id DESC LIMIT 50",id);
+    }
     static String summary(Connection c,Integer id){
         return mappedRows(ProjectDAO.summary(c,id),"project_id","project_name","project_status","maker","target_amount","pledged_amount","achievement_pct","approval","reason","supporter_count");
     }
@@ -371,14 +376,14 @@ final class Operations {
                     +"CASE WHEN NOT (NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료')) THEN '삭제됨' ELSE CASE p.project_status WHEN '진행중' THEN '진행중' WHEN '성공' THEN '마감(성공)' WHEN '실패' THEN '마감(실패)' WHEN '종료' THEN '마감' ELSE p.project_status END END AS 펀딩상태,"
                     +"CASE WHEN EXISTS (SELECT 1 FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) THEN '작성 완료' WHEN p.project_status IN ('성공','종료') AND f.funding_status='후원완료' THEN '작성 가능' ELSE '작성 불가' END AS 리뷰작성,"
                     // [14'] 맨 뒤 11번 칸: 상세 화면이 "내가 고른 리워드"를 알아내는 데 쓴다. (화면에서는 숨김)
-                    +"f.reward_id AS reward_id "
+                    +"f.reward_id AS reward_id, (SELECT rv.rating FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) AS my_rating, (SELECT rv.content FROM project_review rv WHERE rv.project_id=f.project_id AND rv.supporter_id=f.supporter_id) AS my_review "
                     +"FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
             case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료') ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
                 return summary(c,id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
                     // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
                     +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
                     +"COALESCE(CONCAT('(',a.postal_code,') ',a.base_address,' ',a.detail_address),'배송지 미등록') AS shipping_address "
-                    +"FROM funding f JOIN users su ON su.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id LEFT JOIN shipping_address a ON a.address_id=f.address_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+                    +"FROM funding f JOIN users su ON su.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id LEFT JOIN shipping_address a ON a.address_id=f.address_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id)+"\n\n"+projectReviews(c,id);}
             case 13:{arity(f,3);int id=positive(f[0]);String action=f[1];require(action.equals("승인")||action.equals("거절"),INVALID_INPUT,"승인 또는 거절을 입력하세요.");
                 if(action.equals("거절"))text(f[2]);
                 require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND project_status='대기' FOR UPDATE",id),INVALID_STATE,"승인 대기 프로젝트가 아닙니다.");
@@ -389,7 +394,7 @@ final class Operations {
                 if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"탈퇴·정지된 메이커의 프로젝트는 승인할 수 없습니다. 거절하거나 정지 해제 후 승인하세요.");
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
-            case 14:{if(f.length==0)return summary(c,null);arity(f,1);int id=positive(f[0]);return summary(c,id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+            case 14:{if(f.length==0)return summary(c,null);arity(f,1);int id=positive(f[0]);return summary(c,id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status,COALESCE(r.reward_name,'일반 후원'),f.funding_date FROM funding f JOIN users u ON u.id=f.supporter_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id)+"\n\n"+rows(c,"SELECT reward_name,total_quantity,remaining_quantity FROM reward WHERE project_id=? ORDER BY reward_id",id);}
             case 15:{arity(f,0);
                 // [④ 서포터·배송지] 기본 배송지 5칸을 맨 뒤에 붙인다. (없으면 빈 칸, 기존 6칸 화면은 그대로 동작)
                 return rows(c,"SELECT u.id,u.login_id,u.name,u.role,u.phone_number,u.bio,a.recipient_name,a.recipient_phone,a.postal_code,a.base_address,a.detail_address FROM users u LEFT JOIN shipping_address a ON a.address_id=(SELECT MIN(d.address_id) FROM shipping_address d WHERE d.user_id=u.id AND d.is_default=TRUE) WHERE u.id=?",uid);}
@@ -432,9 +437,7 @@ final class Operations {
                 else if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
                 else require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')",id),NOT_FOUND,"프로젝트 없음"); // [#13]
                 // 작성자 이름은 첫 글자와 마지막 글자만 남기고 가운데를 *로 가린다. (예: 이서포터 → 이**터, 홍길 → 홍*)
-                String masked="CASE WHEN CHAR_LENGTH(u.name)<=1 THEN u.name WHEN CHAR_LENGTH(u.name)=2 THEN CONCAT(LEFT(u.name,1),'*') ELSE CONCAT(LEFT(u.name,1),REPEAT('*',CHAR_LENGTH(u.name)-2),RIGHT(u.name,1)) END";
-                return rows(c,"SELECT ROUND(AVG(rating),1) AS avg_rating,COUNT(*) AS review_count FROM project_review WHERE project_id=?",id)
-                        +"\n\n"+rows(c,"SELECT "+masked+" AS 작성자,rv.rating AS 별점,rv.content AS 내용,DATE_FORMAT(rv.created_at,'%Y-%m-%d') AS 작성일 FROM project_review rv JOIN users u ON u.id=rv.supporter_id WHERE rv.project_id=? ORDER BY rv.review_id DESC LIMIT 50",id);
+                return projectReviews(c,id);
             }
             case 19:{
                 // [④ 서포터·배송지] 서포터는 배송지 5칸을 더 보낼 수 있다. (6칸 = 배송지 변경 없음, 11칸 = 배송지 포함)

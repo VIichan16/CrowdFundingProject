@@ -393,11 +393,13 @@ abstract class DesktopAccount extends DesktopNavigation {
         usagePanel.add(usageTop, BorderLayout.NORTH);
 
         DefaultTableModel usageModel = new DefaultTableModel(
-                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID", "REVIEW_ALLOWED", "FUNDING_STATE"}, 0
+                new Object[]{"구분", "프로젝트명", "세부 내용", "금액/상태", "일시/비고", "PROJECT_ID", "FUNDING_ID", "REVIEW_ALLOWED", "FUNDING_STATE", "MY_RATING", "MY_REVIEW"}, 0
         ) {
             @Override public boolean isCellEditable(int row, int column) { return false; }
         };
         JTable usageTable = myPageTable(usageModel);
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(10));
+        usageTable.removeColumn(usageTable.getColumnModel().getColumn(9));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(8)); // [#10] FUNDING_STATE (숨김)
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(7));
         usageTable.removeColumn(usageTable.getColumnModel().getColumn(6));
@@ -452,6 +454,7 @@ abstract class DesktopAccount extends DesktopNavigation {
                 // [#10] 진행 중인 프로젝트의 후원만 취소 가능 (펀딩상태를 모르는 예전 서버 응답이면 기존처럼)
                 usageCancelAction.setEnabled(!fundingId.isBlank() && amountOrState.contains("후원완료")
                         && (fundingState.isBlank() || "null".equals(fundingState) || "진행중".equals(fundingState)));
+                usageReviewAction.setText(hasReview(usageModel.getValueAt(modelRow,9)) ? "리뷰 수정하기" : "리뷰 작성하기");
                 usageReviewAction.setEnabled(!projectId.isBlank() && "1".equals(String.valueOf(usageModel.getValueAt(modelRow, 7))));
             } else if ("좋아요".equals(kind)) {
                 usageCancelAction.setText("좋아요 취소");
@@ -495,7 +498,7 @@ abstract class DesktopAccount extends DesktopNavigation {
                                 date,
                                 projId,
                                 fundId, cells.length > 8 ? cells[8] : "0",
-                                cells.length > 9 ? cells[9] : "" // [#10] 펀딩상태 (진행중 / 마감…)
+                                cells.length > 9 ? cells[9] : "", cells.length > 12 ? cells[12] : "", cells.length > 13 ? cells[13] : "" // [#10] 펀딩상태 (진행중 / 마감…)
                         });
                     }
                 }
@@ -541,7 +544,7 @@ abstract class DesktopAccount extends DesktopNavigation {
             if (viewRow < 0) return;
             int modelRow = usageTable.convertRowIndexToModel(viewRow);
             String projId = String.valueOf(usageModel.getValueAt(modelRow, 5));
-            if (!projId.isBlank()) openReviewDialog(dialog, projId);
+            if (!projId.isBlank()) openReviewDialog(dialog, projId, usageModel.getValueAt(modelRow,9), usageModel.getValueAt(modelRow,10), () -> loadUsage.run());
         });
         usageCancelAction.addActionListener(e -> {
             if (busy) {
@@ -591,12 +594,15 @@ abstract class DesktopAccount extends DesktopNavigation {
         };
         JTable historyTable = myPageTable(historyModel);
         historyPanel.add(ModernUi.scroll(historyTable), BorderLayout.CENTER);
+        Runnable[] historyReload = {()->{}};
         JButton writeReview = new FlatButton("선택한 프로젝트 리뷰 작성");
         writeReview.setEnabled(false);
         historyTable.getSelectionModel().addListSelectionListener(e ->
         {
             int row = historyTable.getSelectedRow();
             int col = historyModel.findColumn("review_allowed");
+            int rc = historyModel.findColumn("my_rating");
+            writeReview.setText(row >= 0 && rc >= 0 && hasReview(historyModel.getValueAt(historyTable.convertRowIndexToModel(row),rc)) ? "리뷰 수정하기" : "리뷰 작성하기");
             writeReview.setEnabled(!e.getValueIsAdjusting() && row >= 0 && col >= 0 && "1".equals(String.valueOf(historyModel.getValueAt(historyTable.convertRowIndexToModel(row), col))));
         });
         writeReview.addActionListener(e -> {
@@ -606,7 +612,7 @@ abstract class DesktopAccount extends DesktopNavigation {
             int idColumn = historyModel.findColumn("project_id");
             if (idColumn < 0) return;
             String projectId = String.valueOf(historyModel.getValueAt(selectedModelRow, idColumn));
-            openReviewDialog(dialog, projectId);
+            openReviewDialog(dialog, projectId, reviewCell(historyModel,selectedModelRow,"my_rating"), reviewCell(historyModel,selectedModelRow,"my_review"), () -> historyReload[0].run());
         });
         JPanel historyBottom = new JPanel(new BorderLayout(8, 8));
         JLabel historyStatus = new JLabel(" ");
@@ -657,7 +663,7 @@ abstract class DesktopAccount extends DesktopNavigation {
                     historyModel.addRow(cells);
                 }
                 // [17 후원 내역] 숨길 칸을 칸 개수가 아니라 이름으로 찾는다. (서버가 칸을 뒤에 추가해도 안 깨짐)
-                hideColumns(historyTable, historyModel, "project_id", "funding_id", "review_allowed", "reward_id");
+                hideColumns(historyTable, historyModel, "project_id", "funding_id", "review_allowed", "reward_id", "my_rating", "my_review");
                 int[] widths = {240, 180, 75, 120, 160, 85, 100, 90};
                 for (int i = 0; i < Math.min(widths.length, historyTable.getColumnModel().getColumnCount()); i++)
                     historyTable.getColumnModel().getColumn(i).setPreferredWidth(widths[i]);
@@ -665,6 +671,7 @@ abstract class DesktopAccount extends DesktopNavigation {
             }), () -> historyStatus.setText("다른 요청을 처리 중입니다. 잠시 후 [내 후원 내역]을 다시 눌러 주세요."));
         };
 
+        historyReload[0] = loadHistory;
         cancelFunding.addActionListener(e -> {
             if (busy) {
                 JOptionPane.showMessageDialog(dialog, "다른 요청 처리 중입니다. 잠시 후 다시 시도하세요.");
@@ -846,12 +853,16 @@ abstract class DesktopAccount extends DesktopNavigation {
         return table;
     }
 
-    void openReviewDialog(JDialog owner, String projectId) {
+    static boolean hasReview(Object rating) { return rating != null && rating.toString().matches("[1-5]"); }
+    static Object reviewCell(DefaultTableModel model,int row,String key) { int c=model.findColumn(key); return c<0?null:model.getValueAt(row,c); }
+    void openReviewDialog(JDialog owner, String projectId) { openReviewDialog(owner,projectId,null,null,()->{}); }
+    void openReviewDialog(JDialog owner, String projectId, Object oldRating, Object oldContent, Runnable refreshReviews) {
+        boolean editing=hasReview(oldRating);
         if (!"SUPPORTER".equals(role)) {
             JOptionPane.showMessageDialog(owner, "서포터 계정에서만 리뷰를 작성할 수 있습니다.");
             return;
         }
-        JDialog reviewDialog = new JDialog(owner, "프로젝트 리뷰 작성", Dialog.ModalityType.APPLICATION_MODAL);
+        JDialog reviewDialog = new JDialog(owner, editing ? "리뷰 수정하기" : "프로젝트 리뷰 작성", Dialog.ModalityType.APPLICATION_MODAL);
         reviewDialog.setSize(480, 330);
         reviewDialog.setLocationRelativeTo(owner);
         JPanel panel = new JPanel(new BorderLayout(10, 10));
@@ -861,13 +872,15 @@ abstract class DesktopAccount extends DesktopNavigation {
         top.add(new JLabel(projectId));
         top.add(new JLabel("별점"));
         JComboBox<Integer> rating = new JComboBox<>(new Integer[]{5, 4, 3, 2, 1});
+        if(editing) rating.setSelectedItem(Integer.valueOf(oldRating.toString()));
         top.add(rating);
         JTextArea content = new JTextArea(6, 30);
+        if(editing && oldContent!=null) content.setText(oldContent.toString());
         content.setLineWrap(true);
         content.setWrapStyleWord(true);
         JScrollPane contentScroll = ModernUi.scroll(content);
         contentScroll.setBorder(BorderFactory.createTitledBorder("리뷰 내용"));
-        JButton save = new FlatButton("리뷰 등록");
+        JButton save = new FlatButton(editing ? "수정 저장" : "리뷰 등록");
         JButton cancel = new FlatButton("취소");
         JPanel buttons = new JPanel(new FlowLayout(FlowLayout.RIGHT));
         buttons.add(cancel); buttons.add(save);
@@ -885,8 +898,9 @@ abstract class DesktopAccount extends DesktopNavigation {
             request(6, projectId + "\t" + rating.getSelectedItem() + "\t" + reviewText, result -> {
                 save.setEnabled(true);
                 if (result.code() == Packet.SUCCESS) {
-                    JOptionPane.showMessageDialog(reviewDialog, "리뷰가 등록되었습니다.");
+                    JOptionPane.showMessageDialog(reviewDialog, editing ? "리뷰가 수정되었습니다." : "리뷰가 등록되었습니다.");
                     reviewDialog.dispose();
+                    SwingUtilities.invokeLater(refreshReviews);
                 } else {
                     JOptionPane.showMessageDialog(reviewDialog, result.body(), "리뷰 등록 실패", JOptionPane.WARNING_MESSAGE);
                 }

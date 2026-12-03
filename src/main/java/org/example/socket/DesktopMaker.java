@@ -133,6 +133,14 @@ abstract class DesktopMaker extends DesktopResults {
             }
             target.add(Box.createVerticalStrut(12));
         }
+        if (blocks.length >= 5) {
+            JLabel heading = new JLabel("프로젝트 리뷰"); heading.setFont(heading.getFont().deriveFont(Font.BOLD, 18f)); target.add(heading);
+            String[] stats = blocks[3].split("\n");
+            if (stats.length > 1) { String[] d = stats[1].split("\t",-1); if(d.length >= 2) target.add(infoCard("평균 별점 / 리뷰 수", (d[0].isBlank()?"—":d[0]+" / 5")+" · "+d[1]+"개")); }
+            String[] reviews = blocks[4].split("\n");
+            if(reviews.length < 2) target.add(new JLabel("아직 작성된 리뷰가 없습니다."));
+            for(int i=1;i<reviews.length;i++){String[] d=reviews[i].split("\t",-1); if(d.length<4)continue; try {target.add(reviewCard(unescapeCell(d[0]),Integer.parseInt(d[1]),unescapeCell(d[2]),d[3],Color.DARK_GRAY,Color.GRAY,new Color(225,225,225))); target.add(Box.createVerticalStrut(8));} catch(NumberFormatException ignored){} }
+        }
     }
 
     void render(Packet p, int t) {
@@ -147,7 +155,9 @@ abstract class DesktopMaker extends DesktopResults {
 
         if (ok && t == 12) {
             renderMakerStatus(p.body(), output);
-        } else if (ok && (t == 3 || t == 10 || t == 14 || t == 15)) {
+        } else if (ok && t == 14) {
+            FundingCards.render(p.body(), output);
+        } else if (ok && (t == 3 || t == 10 || t == 15)) {
             for (String block : p.body().split("\n\n")) {
                 String[] lines = block.split("\n");
 

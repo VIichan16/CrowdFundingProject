@@ -63,7 +63,17 @@ abstract class DesktopAdminActions extends DesktopRequests {
             JPanel content = new JPanel();
             content.setLayout(new BoxLayout(content, BoxLayout.Y_AXIS));
             render(result, 14, content);
-            dialog.setContentPane(ModernUi.scroll(content));
+            JPanel root=new JPanel(new BorderLayout(0,10));
+            root.setBorder(BorderFactory.createEmptyBorder(16,20,16,20));
+            JButton reload=new FlatButton("새로고침");
+            JLabel info=new JLabel("5초마다 자동 갱신 · 최근 후원 50건");
+            JPanel top=new JPanel(new BorderLayout());top.add(info,BorderLayout.CENTER);top.add(reload,BorderLayout.EAST);
+            root.add(top,BorderLayout.NORTH);root.add(ModernUi.scroll(content),BorderLayout.CENTER);
+            Runnable update=()->{if(!dialog.isDisplayable()||busy||!"ADMIN".equals(role))return;request(14,id,p->{if(dialog.isDisplayable()&&p.code()==Packet.SUCCESS&&!p.body().equals(content.getClientProperty("body"))){render(p,14,content);content.putClientProperty("body",p.body());}});};
+            content.putClientProperty("body",result.body());reload.addActionListener(e->update.run());
+            javax.swing.Timer timer=new javax.swing.Timer(5000,e->update.run());
+            dialog.addWindowListener(new java.awt.event.WindowAdapter(){public void windowClosed(java.awt.event.WindowEvent e){timer.stop();}});timer.start();
+            dialog.setContentPane(root);
             dialog.setSize(1050, 520);
             dialog.setLocationRelativeTo(owner);
             dialog.setVisible(true);

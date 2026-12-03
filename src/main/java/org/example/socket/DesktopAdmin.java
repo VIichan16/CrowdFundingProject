@@ -27,7 +27,7 @@ abstract class DesktopAdmin extends DesktopCatalog {
         dialog.setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
         JTabbedPane tabs = new JTabbedPane(JTabbedPane.LEFT);
         tabs.addTab("회원 관리", adminTable(dialog, 24, new String[]{"회원 번호","아이디","이름","전화번호","권한","상태"}));
-        tabs.addTab("펀딩 관리", adminTable(dialog, 14, new String[]{"번호","프로젝트","상태","메이커","목표 금액","후원 금액","달성률","심사","사유","서포터 수"}));
+        tabs.addTab("펀딩 관리", adminFundingCards(dialog));
         tabs.addTab("삭제 요청", adminTable(dialog, 29, new String[]{"요청번호","프로젝트번호","프로젝트","상태","요청사유","처리사유","요청일","처리일"}));
         tabs.addTab("승인 관리", adminTable(dialog, 16, new String[]{"번호","프로젝트","카테고리","상태"}));
         JPanel adminRoot = new JPanel(new BorderLayout(0, 12));
@@ -40,6 +40,39 @@ abstract class DesktopAdmin extends DesktopCatalog {
         dialog.setLocationRelativeTo(this);
         dialog.setVisible(true);
         if (!busy) refresh();
+    }
+
+    JPanel adminFundingCards(JDialog dialog) {
+        JPanel panel = new JPanel(new BorderLayout(10,10));
+        JPanel cards = new JPanel(); cards.setLayout(new BoxLayout(cards,BoxLayout.Y_AXIS));
+        JTextField search = new JTextField(16);
+        JComboBox<String> sort = new JComboBox<>(new String[]{"최신 프로젝트순","달성률 높은순","달성률 낮은순","후원 금액 높은순","목표 금액 높은순","서포터 많은순","프로젝트 이름순"});
+        JLabel count = new JLabel("조회 대기 중"); JButton reload = new FlatButton("새로고침");
+        JPanel top = new JPanel(new FlowLayout(FlowLayout.LEFT)); top.add(new JLabel("검색"));top.add(search);top.add(sort);top.add(reload);top.add(count);
+        java.util.List<String[]> data = new ArrayList<>();
+        java.util.Map<String,ImageIcon> photos = new java.util.HashMap<>();
+        java.util.Set<String> attempted = new java.util.HashSet<>();
+        Runnable[] images = {()->{}};
+        Runnable[] load = {()->{}};
+        Runnable draw = () -> {
+            cards.removeAll(); var filtered = new ArrayList<String[]>();
+            for(String[] d:data) if(String.join(" ",d).toLowerCase(Locale.ROOT).contains(search.getText().toLowerCase(Locale.ROOT))) filtered.add(d);
+            int mode=sort.getSelectedIndex(); int col=switch(mode){case 1,2->6;case 3->5;case 4->4;case 5->9;case 6->1;default->0;};
+            filtered.sort((a,b)->mode==6?a[col].compareToIgnoreCase(b[col]):mode==2?DesktopFrame.compareNumeric(a[col],b[col]):DesktopFrame.compareNumeric(b[col],a[col]));
+            for(String[] d:filtered){
+                JPanel card=FundingCards.project(d, photos.get(d[0])); JPanel actions=new JPanel(new FlowLayout(FlowLayout.RIGHT)); actions.setOpaque(false);
+                JButton detail=new FlatButton("후원 상세"), delete=new FlatButton("프로젝트 삭제");actions.add(detail);actions.add(delete);card.add(actions,BorderLayout.SOUTH);
+                detail.addActionListener(e->openAdminFundingDialog(d[0],dialog));
+                delete.addActionListener(e->{if(busy||!"ADMIN".equals(role))return;String reason=JOptionPane.showInputDialog(dialog,"메이커에게 전달할 삭제 사유 (500자 이하)");if(reason==null||reason.isBlank()||reason.length()>500||reason.matches("(?s).*[\\t\\r\\n].*"))return;if(JOptionPane.showConfirmDialog(dialog,"삭제 시 후원 기록은 보존되며 진행 중 후원은 시스템에서 취소됩니다. 실제 환불은 별도 처리해야 합니다. 계속하시겠습니까?","확인",JOptionPane.YES_NO_OPTION)!=JOptionPane.YES_OPTION)return;if(busy||!"ADMIN".equals(role))return;request(30,d[0]+"\t삭제\t"+reason,r->{JOptionPane.showMessageDialog(dialog,r.body());if(r.code()==Packet.SUCCESS)load[0].run();});});
+                cards.add(card);cards.add(Box.createVerticalStrut(10));
+            }
+            count.setText(filtered.size()+" / "+data.size()+"개");if(filtered.isEmpty())cards.add(new JLabel("조회 결과가 없습니다."));cards.revalidate();cards.repaint();
+        };
+        images[0]=()->{if(!dialog.isDisplayable()||!panel.isShowing()||!"ADMIN".equals(role)||busy)return;for(String[] d:data){String id=d[0];if(!attempted.add(id))continue;request(18,id,r->{if(r.code()==Packet.SUCCESS){try{photos.put(id,new ImageIcon(java.util.Base64.getDecoder().decode(r.body())));}catch(IllegalArgumentException ignored){}}draw.run();images[0].run();});break;}};
+        load[0]=()->whenIdle(()->{if(!dialog.isDisplayable()||!"ADMIN".equals(role))return;request(14,"",r->{if(r.code()!=Packet.SUCCESS){count.setText(r.body());return;}data.clear();data.addAll(FundingCards.rows(r.body(),10));draw.run();images[0].run();});},()->count.setText("서버 처리 중"));
+        reload.addActionListener(e->load[0].run());sort.addActionListener(e->draw.run());search.getDocument().addDocumentListener(new DocumentListener(){public void insertUpdate(DocumentEvent e){draw.run();}public void removeUpdate(DocumentEvent e){draw.run();}public void changedUpdate(DocumentEvent e){draw.run();}});
+        javax.swing.Timer poll=new javax.swing.Timer(5000,e->{if(!dialog.isDisplayable()){((javax.swing.Timer)e.getSource()).stop();return;}if(panel.isShowing()&&!busy&&"ADMIN".equals(role))load[0].run();});poll.start();
+        panel.add(top,BorderLayout.NORTH);panel.add(ModernUi.scroll(cards),BorderLayout.CENTER);panel.addHierarchyListener(e->{if((e.getChangeFlags()&java.awt.event.HierarchyEvent.SHOWING_CHANGED)!=0&&panel.isShowing())SwingUtilities.invokeLater(load[0]);});return panel;
     }
 
     JPanel adminTable(JDialog dialog, int type, String[] columns) {
