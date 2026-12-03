@@ -57,4 +57,42 @@
         </choose>
         LIMIT 100
     </select>
+    <select id="consoleProjects" resultType="java.util.LinkedHashMap">
+        SELECT p.project_id,p.project_name,p.category,p.target_amount,p.project_status,p.end_date
+        FROM project p WHERE p.project_status IN ('진행중','성공','실패','종료')
+        <if test="keyword != null and keyword != ''">AND p.project_name LIKE CONCAT('%',#{keyword},'%')</if>
+        <if test="category != null">AND p.category = #{category}</if>
+        <choose>
+            <when test='state == "1"'>AND p.project_status = '진행중'</when>
+            <when test='state == "2"'>AND p.project_status IN ('성공','실패','종료')</when>
+        </choose>
+        ORDER BY p.project_id
+    </select>
+    <select id="socketProjects" resultType="java.util.LinkedHashMap">
+        SELECT project_id,project_name,category,target_amount,start_date,end_date,project_status FROM project
+        WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')
+        AND (maker_id=#{viewerId} OR project_status IN ('진행중','성공','종료','실패'))
+        <choose>
+            <when test="field == '제목'">AND project_name LIKE CONCAT('%',#{keyword},'%')</when>
+            <when test="field == '카테고리'">AND category = #{keyword}</when>
+            <when test="field == '상태'">AND project_status = #{keyword}</when>
+        </choose>
+        ORDER BY project_id DESC LIMIT 50
+    </select>
+    <select id="projectAccess" resultType="java.util.LinkedHashMap" useCache="false" flushCache="true">
+        SELECT maker_id,project_status FROM project WHERE project_id=#{id}
+        AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')
+        <if test="lock">FOR UPDATE</if>
+    </select>
+    <sql id="pledged">COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료'),0)</sql>
+    <select id="projectSummary" resultType="java.util.LinkedHashMap">
+        SELECT p.project_id,p.project_name,p.project_status,u.name AS maker,p.target_amount,
+        <include refid="pledged"/> AS pledged_amount,ROUND(100*<include refid="pledged"/>/NULLIF(p.target_amount,0),2) AS achievement_pct,
+        (SELECT action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS approval,
+        (SELECT reason FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS reason,
+        (SELECT COUNT(DISTINCT f.supporter_id) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료') AS supporter_count
+        FROM project p JOIN users u ON u.id=p.maker_id
+        <choose><when test="id != null">WHERE p.project_id=#{id}</when><otherwise>WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료')</otherwise></choose>
+        ORDER BY p.project_id DESC LIMIT 50
+    </select>
 </mapper>

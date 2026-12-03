@@ -1,5 +1,6 @@
 package org.example.socket;
 import java.sql.*;
+import org.example.persistence.DAO.ProjectDAO;
 import java.time.LocalDate;
 import java.math.BigDecimal;
 import org.example.dto.LoginUser;
@@ -79,25 +80,17 @@ final class Operations {
     }
     // ▲▲▲ [탈퇴 정리] ▲▲▲
 
-    static PreparedStatement stmt(Connection c,String sql,Object... args)throws SQLException{
-        var p=c.prepareStatement(sql);try{for(int i=0;i<args.length;i++)p.setObject(i+1,args[i]);return p;}catch(SQLException e){p.close();throw e;}
-    }
-    static int update(Connection c,String sql,Object... args)throws SQLException{try(var p=stmt(c,sql,args)){return p.executeUpdate();}}
-    static boolean exists(Connection c,String sql,Object... args)throws SQLException{try(var p=stmt(c,sql,args);var r=p.executeQuery()){return r.next();}}
-    static String rows(Connection c,String sql,Object... args)throws SQLException{
-        try(var p=stmt(c,sql,args);var r=p.executeQuery()){
-            var b=new StringBuilder();int n=r.getMetaData().getColumnCount();
-            for(int i=1;i<=n;i++){if(i>1)b.append('\t');b.append(r.getMetaData().getColumnLabel(i));}
-            while(r.next()){b.append('\n');for(int i=1;i<=n;i++){if(i>1)b.append('\t');String v=r.getString(i);if(v!=null)b.append(v.replace("\\","\\\\").replace("\t","\\t").replace("\r","\\r").replace("\n","\\n"));}}
-            return b.toString();
-        }
-    }
+    static PreparedStatement stmt(Connection c,String sql,Object... args)throws SQLException{return org.example.persistence.DAO.JdbcDAO.stmt(c,sql,args);}
+    static int update(Connection c,String sql,Object... args)throws SQLException{return org.example.persistence.DAO.JdbcDAO.update(c,sql,args);}
+    static boolean exists(Connection c,String sql,Object... args)throws SQLException{return org.example.persistence.DAO.JdbcDAO.exists(c,sql,args);}
+    static String rows(Connection c,String sql,Object... args)throws SQLException{return org.example.persistence.DAO.JdbcDAO.rows(c,sql,args);}
     static boolean visible(String status){return java.util.Set.of("진행중","성공","종료","실패").contains(status);}
     static String project(Connection c,int id,LoginUser u,boolean owner,boolean lock)throws Exception{
-        try(var p=stmt(c,"SELECT maker_id,project_status FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')"+(lock?" FOR UPDATE":""),id);var r=p.executeQuery()){
-            require(r.next(),NOT_FOUND,"프로젝트 없음"); boolean own=r.getLong(1)==u.getId();String status=r.getString(2);
-            require(owner?own:(own||visible(status)),PERMISSION_DENIED,"프로젝트 접근 권한 없음");return status;
-        }
+        var row=ProjectDAO.access(c,id,lock);
+        require(row!=null,NOT_FOUND,"프로젝트 없음");
+        boolean own=((Number)row.get("maker_id")).longValue()==u.getId();
+        String status=(String)row.get("project_status");
+        require(owner?own:(own||visible(status)),PERMISSION_DENIED,"프로젝트 접근 권한 없음");return status;
     }
     static Object[] projectFields(String[] f,int offset)throws Exception{
         var start=LocalDate.parse(f[offset+4]);var end=LocalDate.parse(f[offset+5]);require(!end.isBefore(start),INVALID_INPUT,"종료일이 시작일보다 빠릅니다.");
@@ -150,16 +143,15 @@ final class Operations {
         require(LIST_STATES.contains(state),INVALID_INPUT,"상태 조건 오류");
         require(LIST_SORTS.contains(sort),INVALID_INPUT,"정렬 조건 오류");
         var filter=new org.example.persistence.DTO.ProjectFilterDTO(u==null?-1:u.getId(),category,state,keyword,sort);
-        java.util.List<java.util.Map<String,Object>> list;
-        try(var session=org.example.persistence.MyBatisConnectionFactory.openSession()){
-            list=session.getMapper(org.example.persistence.mapper.ProjectMapper.class).searchProjects(filter);
-        }
-        var b=new StringBuilder(String.join("\t",LIST_COLUMNS));
+        return mappedRows(ProjectDAO.search(filter),LIST_COLUMNS);
+    }
+    static String mappedRows(java.util.List<java.util.Map<String,Object>> list,String... columns){
+        var b=new StringBuilder(String.join("\t",columns));
         for(var row:list){
             b.append('\n');
-            for(int i=0;i<LIST_COLUMNS.length;i++){
+            for(int i=0;i<columns.length;i++){
                 if(i>0)b.append('\t');
-                Object v=row.get(LIST_COLUMNS[i]);
+                Object v=row.get(columns[i]);
                 String text=v==null?"":v instanceof BigDecimal d?d.toPlainString():v.toString();
                 b.append(text.replace("\\","\\\\").replace("\t","\\t").replace("\r","\\r").replace("\n","\\n"));
             }
@@ -241,9 +233,8 @@ final class Operations {
         else update(c,"UPDATE shipping_address SET recipient_name=?,recipient_phone=?,postal_code=?,base_address=?,detail_address=? WHERE address_id=? AND user_id=?",recipient,rPhone,postal,base,detail,addressId,uid);
     }
     // ▲▲▲ [④ 서포터·배송지 끝] ▲▲▲
-    static String summary(Connection c,String where,Object... args)throws SQLException{
-        String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료'),0)";
-        return rows(c,"SELECT p.project_id,p.project_name,p.project_status,u.name AS maker,p.target_amount,"+amount+" AS pledged_amount,ROUND(100*"+amount+"/NULLIF(p.target_amount,0),2) AS achievement_pct,(SELECT action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS approval,(SELECT reason FROM approval_history a WHERE a.project_id=p.project_id ORDER BY history_id DESC LIMIT 1) AS reason,(SELECT COUNT(DISTINCT f.supporter_id) FROM funding f WHERE f.project_id=p.project_id AND f.funding_status='후원완료') AS supporter_count FROM project p JOIN users u ON u.id=p.maker_id"+where+" ORDER BY p.project_id DESC LIMIT 50",args);
+    static String summary(Connection c,Integer id){
+        return mappedRows(ProjectDAO.summary(c,id),"project_id","project_name","project_status","maker","target_amount","pledged_amount","achievement_pct","approval","reason","supporter_count");
     }
     static String registerRewardImages(Connection c,String[] f,LoginUser u)throws Exception{
         require(f.length>=7&&(f.length-2)%5==0,FORMAT_ERROR,
@@ -309,10 +300,11 @@ final class Operations {
                 try(var p=c.prepareStatement("SELECT LAST_INSERT_ID()");var r=p.executeQuery()){r.next();return r.getString(1);}
             }
             case 3:{
-                String select="SELECT project_id,project_name,category,target_amount,start_date,end_date,project_status FROM project";
-                if(f.length==0)return rows(c,select+" WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) ORDER BY project_id DESC LIMIT 50",uid);
-                if(f.length==2){String column=switch(f[0]){case "제목"->"project_name";case "카테고리"->"category";case "상태"->"project_status";default->throw new Failure(INVALID_INPUT,"검색 조건 오류");};
-                    return rows(c,select+" WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료') AND (maker_id=? OR project_status IN ('진행중','성공','종료','실패')) AND "+column+(column.equals("project_name")?" LIKE ?":" = ?")+" ORDER BY project_id DESC LIMIT 50",uid,column.equals("project_name")?"%"+f[1]+"%":f[1]);}
+                if(f.length==0 || f.length==2){
+                    String field=f.length==0?null:f[0];
+                    if(field!=null)require(java.util.Set.of("제목","카테고리","상태").contains(field),INVALID_INPUT,"검색 조건 오류");
+                    return mappedRows(ProjectDAO.socket(c,uid,field,f.length==0?null:f[1]),"project_id","project_name","category","target_amount","start_date","end_date","project_status");
+                }
                 arity(f,1);int id=positive(f[0]);if(!"ADMIN".equals(u.getRole()))project(c,id,u,false,false);
                 else require(exists(c,"SELECT 1 FROM project WHERE project_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=project.project_id AND dh.state='삭제 완료')",id),NOT_FOUND,"프로젝트 없음"); // [#13] 관리자도 없는 프로젝트는 NOT_FOUND
                 String amount="COALESCE((SELECT SUM(f.funding_amount) FROM funding f WHERE f.project_id=project.project_id AND f.funding_status='후원완료'),0)";
@@ -382,7 +374,7 @@ final class Operations {
                     +"f.reward_id AS reward_id "
                     +"FROM funding f JOIN project p ON p.project_id=f.project_id LEFT JOIN reward r ON r.reward_id=f.reward_id WHERE f.supporter_id=? ORDER BY f.funding_date DESC LIMIT 50",uid);}
             case 12:{if(f.length==0)return rows(c,"SELECT p.project_id,p.project_name,p.category,p.project_status,p.description,p.target_amount,p.start_date,p.end_date,COALESCE((SELECT a.action FROM approval_history a WHERE a.project_id=p.project_id ORDER BY a.history_id DESC LIMIT 1),'') AS approval FROM project p WHERE p.maker_id=? AND NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료') ORDER BY p.project_id DESC",uid);arity(f,1);int id=positive(f[0]);project(c,id,u,true,false);
-                return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
+                return summary(c,id)+"\n\n"+rows(c,"SELECT reward_id,reward_name,total_quantity,remaining_quantity,COALESCE((SELECT SUM(quantity) FROM funding f WHERE f.reward_id=r.reward_id AND f.funding_status='후원완료'),0) AS pledged_quantity FROM reward r WHERE project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,COALESCE(r.reward_name,'일반 후원') AS reward_name,f.quantity,f.funding_amount,f.funding_status,"
                     // [④ 서포터·배송지] 메이커 본인 프로젝트(위 project 검사)에서만 서포터 이름과 배송지를 보여 준다.
                     +"su.name AS supporter_name,COALESCE(a.recipient_name,'') AS recipient_name,COALESCE(a.recipient_phone,'') AS recipient_phone,"
                     +"COALESCE(CONCAT('(',a.postal_code,') ',a.base_address,' ',a.detail_address),'배송지 미등록') AS shipping_address "
@@ -397,7 +389,7 @@ final class Operations {
                 if(action.equals("승인"))require(exists(c,"SELECT 1 FROM project p JOIN users m ON m.id=p.maker_id WHERE p.project_id=? AND m.status='ACTIVE'",id),INVALID_STATE,"탈퇴·정지된 메이커의 프로젝트는 승인할 수 없습니다. 거절하거나 정지 해제 후 승인하세요.");
                 if(action.equals("승인"))update(c,"UPDATE project SET project_status='진행중' WHERE project_id=?",id);
                 update(c,"INSERT INTO approval_history(project_id,actor_id,action,reason) VALUES (?,?,?,?)",id,uid,action,action.equals("거절")?f[2]:null);return action+" 완료";}
-            case 14:{if(f.length==0)return summary(c," WHERE NOT EXISTS (SELECT 1 FROM project_deletion_history dh WHERE dh.project_id=p.project_id AND dh.state='삭제 완료')",new Object[0]);arity(f,1);int id=positive(f[0]);return summary(c," WHERE p.project_id=?",id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
+            case 14:{if(f.length==0)return summary(c,null);arity(f,1);int id=positive(f[0]);return summary(c,id)+"\n\n"+rows(c,"SELECT f.funding_id,u.id,u.login_id,u.name,f.quantity,f.funding_amount,f.funding_status FROM funding f JOIN users u ON u.id=f.supporter_id WHERE f.project_id=? ORDER BY f.funding_id DESC LIMIT 50",id);}
             case 15:{arity(f,0);
                 // [④ 서포터·배송지] 기본 배송지 5칸을 맨 뒤에 붙인다. (없으면 빈 칸, 기존 6칸 화면은 그대로 동작)
                 return rows(c,"SELECT u.id,u.login_id,u.name,u.role,u.phone_number,u.bio,a.recipient_name,a.recipient_phone,a.postal_code,a.base_address,a.detail_address FROM users u LEFT JOIN shipping_address a ON a.address_id=(SELECT MIN(d.address_id) FROM shipping_address d WHERE d.user_id=u.id AND d.is_default=TRUE) WHERE u.id=?",uid);}

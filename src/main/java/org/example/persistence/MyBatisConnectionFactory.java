@@ -38,6 +38,13 @@ public final class MyBatisConnectionFactory {
         }
     }
 
+    /** JDBC 호출자가 연결과 트랜잭션을 소유한다. MyBatis는 이를 닫거나 커밋하지 않는다. */
+    public static SqlSession openBorrowedSession(java.sql.Connection connection) {
+        var config = FACTORY.getConfiguration();
+        var transaction = new org.apache.ibatis.transaction.managed.ManagedTransaction(connection, false);
+        return new org.apache.ibatis.session.defaults.DefaultSqlSession(config, config.newExecutor(transaction), false);
+    }
+
     /** 조회용 세션. try-with-resources로 닫는다. */
     public static SqlSession openSession() {
         return FACTORY.openSession(true);

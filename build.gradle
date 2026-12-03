@@ -40,3 +40,7 @@ tasks.register('packetCheck', JavaExec) {
     mainClass = 'org.example.socket.PacketCheck'
 }
 check.dependsOn packetCheck
+
+tasks.named('test', Test) {
+    failOnNoDiscoveredTests = false
+}

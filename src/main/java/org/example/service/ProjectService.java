@@ -6,8 +6,6 @@ import org.example.common.BusinessException;
 import java.math.BigDecimal;
 import java.sql.*;
 import java.time.LocalDate;
-import java.util.ArrayList;
-import java.util.List;
 import static org.example.common.AppSupport.*;
 
 public class ProjectService {
@@ -183,63 +181,15 @@ public class ProjectService {
 
         String keyword = readLine("프로젝트명 검색어 (전체는 Enter): ");
 
-        StringBuilder sql = new StringBuilder("""
-                SELECT p.project_id, p.project_name, p.category,
-                       p.target_amount, p.project_status, p.end_date
-                FROM project p
-                WHERE p.project_status IN """ + PUBLIC_STATUS);
-
-        List<Object> params = new ArrayList<>();
-
-        if (!keyword.isEmpty()) {
-            sql.append(" AND p.project_name LIKE ?");
-            params.add("%" + keyword + "%");
+        var results = org.example.persistence.DAO.ProjectDAO.console(category, stateInput, keyword);
+        System.out.println("\n조건: 카테고리=" + (category == null ? "전체" : category)
+                + ", 상태=" + ("1".equals(stateInput) ? "진행" : "2".equals(stateInput) ? "마감" : "전체")
+                + ", 검색어=" + (keyword.isEmpty() ? "전체" : keyword));
+        for (var row : results) {
+            System.out.printf("%d | %s | %s | 목표 %,.0f원 | %s | 마감일 %s%n",
+                    row.get("project_id"), row.get("project_name"), row.get("category"),
+                    row.get("target_amount"), row.get("project_status"), row.get("end_date"));
         }
-
-        if (category != null) {
-            sql.append(" AND p.category = ?");
-            params.add(category);
-        }
-
-        if ("1".equals(stateInput)) {
-            sql.append(" AND p.project_status = '진행중'");
-        } else if ("2".equals(stateInput)) {
-            sql.append(" AND p.project_status IN ").append(CLOSED_STATUS);
-        }
-
-        sql.append(" ORDER BY p.project_id");
-
-        try (Connection conn = DBConnection.getConnection();
-             PreparedStatement ps = conn.prepareStatement(sql.toString())) {
-
-            for (int i = 0; i < params.size(); i++) {
-                ps.setObject(i + 1, params.get(i));
-            }
-
-            try (ResultSet rs = ps.executeQuery()) {
-                boolean found = false;
-
-                System.out.println("\n조건: 카테고리=" + (category == null ? "전체" : category)
-                        + ", 상태=" + ("1".equals(stateInput) ? "진행"
-                        : "2".equals(stateInput) ? "마감" : "전체")
-                        + ", 검색어=" + (keyword.isEmpty() ? "전체" : keyword));
-
-                while (rs.next()) {
-                    found = true;
-
-                    System.out.printf("%d | %s | %s | 목표 %,.0f원 | %s | 마감일 %s%n",
-                            rs.getInt("project_id"),
-                            rs.getString("project_name"),
-                            rs.getString("category"),
-                            rs.getBigDecimal("target_amount"),
-                            rs.getString("project_status"),
-                            rs.getDate("end_date"));
-                }
-
-                if (!found) {
-                    System.out.println("검색 결과가 없습니다.");
-                }
-            }
-        }
+        if (results.isEmpty()) System.out.println("검색 결과가 없습니다.");
     }
 }

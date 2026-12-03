@@ -97,7 +97,7 @@ public final class SocketServer {
                 }catch(IllegalArgumentException|java.time.DateTimeException e){
                     code=INVALID_INPUT;
                     body="입력값을 확인하세요.";
-                }catch(SQLException|ExceptionInInitializerError|NoClassDefFoundError e){
+                }catch(SQLException|org.apache.ibatis.exceptions.PersistenceException|ExceptionInInitializerError|NoClassDefFoundError e){
                     code=DATABASE_ERROR;
                     body="DB 처리 오류";
                     System.err.println(e.getClass().getSimpleName());
