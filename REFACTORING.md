@@ -16,8 +16,4 @@
 - DesktopPages: 페이지 제목과 필드 정의
 - DesktopWidgets / ModernUi: 공통 컴포넌트와 색상
 
-UI 모듈은 기존 JFrame 상태 및 이벤트 콜백의 동작을 보존하기 위해 단계적 상속 구조를 사용합니다. TCP 연결은 별도 객체로 분리했습니다. 상세 화면과 마이페이지 내부의 큰 메서드는 후속 리팩토링 대상으로 남겨두었습니다. 모든 색상 및 숫자 상수를 외부 설정으로 이동한 것은 아닙니다.
-
-검증: Java 17 대상 전체 main/test 소스 컴파일 및 PacketCheck 통과. 실제 MySQL 서버 연결과 GUI 상호작용은 이 환경에서 검증하지 않았습니다.
-
 실행: 기존과 동일하게 `./gradlew socketServer`, 별도 터미널에서 `./gradlew socketGui`.

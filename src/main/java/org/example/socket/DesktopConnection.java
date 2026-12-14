@@ -59,7 +59,7 @@ final class DesktopConnection {
             long started = System.nanoTime();
 
             if (!quiet) System.out.printf(
-                    "%n[CLIENT -> SERVER] TYPE=0x%02X CODE=0x00 LENGTH=%d | %s 요청%n",
+                    "%n[CLIENT -> SERVER] TYPE=0x%04X CODE=0x00 LENGTH=%d | %s 요청%n",
                     t,
                     body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
                     operation(t)
@@ -71,7 +71,7 @@ final class DesktopConnection {
 
             if(p != null && !quiet){
                 System.out.printf(Locale.ROOT,
-                        "[SERVER -> CLIENT] TYPE=0x%02X CODE=0x%02X LENGTH=%d RESULT=%s TIME=%.2f ms | %s | %s%n",
+                        "[SERVER -> CLIENT] TYPE=0x%04X CODE=0x%04X LENGTH=%d RESULT=%s TIME=%.2f ms | %s | %s%n",
                         p.type(),
                         p.code(),
                         p.body().getBytes(java.nio.charset.StandardCharsets.UTF_8).length,
@@ -111,7 +111,7 @@ final class DesktopConnection {
             case 25 -> "회원 상태 변경"; case 26 -> "세션 확인";
             case 27 -> "프로젝트 삭제 요청"; case 28 -> "삭제 처리 내역 조회";
             case 29 -> "삭제 요청 목록 조회"; case 30 -> "프로젝트 삭제 심사";
-            default -> String.format("기타 요청(0x%02X)", t);
+            default -> String.format("기타 요청(0x%04X)", t);
         };
     }
 

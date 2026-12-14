@@ -3,6 +3,8 @@ package org.example.socket;
 import java.io.*;
 import java.net.*;
 import java.sql.SQLException;
+import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.*;
 import org.example.dto.LoginUser;
 import org.example.service.AuthService;
@@ -30,6 +32,8 @@ public final class SocketServer {
     }
 
     private static void serve(Socket s){
+        String remote = String.valueOf(s.getRemoteSocketAddress());
+        System.out.printf("[CONNECTED] CLIENT=%s%n", remote);
         try(s;var in=new DataInputStream(s.getInputStream());var out=new DataOutputStream(s.getOutputStream())){
             s.setSoTimeout(15*60*1000); // 15분 동안 요청이 없으면 연결을 끊는다. (자리 비움 후 로그아웃 방지, 2분 → 15분)
             LoginUser user=null;
@@ -40,11 +44,19 @@ public final class SocketServer {
                 try{
                     p=Packet.read(in);
                 }catch(Packet.Format e){
-                    new Packet(e.type,FORMAT_ERROR,"패킷 형식 오류").write(out);
+                    Packet response = new Packet(e.type,FORMAT_ERROR,"패킷 형식 오류");
+                    response.write(out);
+                    logResponse(remote, response, System.nanoTime());
                     return;
                 }
 
                 if(p==null)return;
+
+                long started = System.nanoTime();
+                boolean quiet = p.type() == 26;
+                if (!quiet) System.out.printf(Locale.ROOT,
+                        "[CLIENT -> SERVER] CLIENT=%s TYPE=0x%04X CODE=0x%04X LENGTH=%d | %s 요청%n",
+                        remote, p.type(), p.code(), length(p), operation(p.type()));
 
                 int code=SUCCESS;
                 String body;
@@ -107,13 +119,55 @@ public final class SocketServer {
                     System.err.println(e.getClass().getSimpleName());
                 }
 
+                Packet response = new Packet(p.type(),code,body);
                 try{
-                    new Packet(p.type(),code,body).write(out);
+                    response.write(out);
                 }catch(Packet.Format e){
-                    new Packet(p.type(),INVALID_STATE,"응답 크기 한도 초과").write(out);
+                    response = new Packet(p.type(),INVALID_STATE,"응답 크기 한도 초과");
+                    response.write(out);
                 }
+                if (!quiet || response.code() != SUCCESS) logResponse(remote, response, started);
                 if(kick)return; // [강제 로그아웃] try-with-resources가 소켓을 닫는다.
             }
-        }catch(IOException ignored){}
+        }catch(IOException e){
+            System.err.printf("[CLIENT ERROR] CLIENT=%s %s%n", remote, e.getClass().getSimpleName());
+        }finally{
+            System.out.printf("[DISCONNECTED] CLIENT=%s%n", remote);
+        }
     }
+
+    private static int length(Packet p) {
+        return p.body().getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    private static void logResponse(String remote, Packet p, long started) {
+        boolean success = p.code() == SUCCESS;
+        System.out.printf(Locale.ROOT,
+                "[SERVER -> CLIENT] CLIENT=%s TYPE=0x%04X CODE=0x%04X LENGTH=%d RESULT=%s TIME=%.2f ms | %s | %s%n",
+                remote, p.type(), p.code(), length(p), success ? "SUCCESS" : "ERROR",
+                (System.nanoTime()-started)/1e6, operation(p.type()),
+                operation(p.type()) + (success ? " 성공" : " 실패"));
+    }
+
+    private static String operation(int t) {
+        return switch (t) {
+            case 1 -> "로그인"; case 2 -> "프로젝트 등록";
+            case 3 -> "프로젝트 조회"; case 4 -> "후원";
+            case 5 -> "좋아요 등록"; case 6 -> "리뷰 저장";
+            case 7 -> "프로젝트 수정"; case 8 -> "리워드 등록";
+            case 9 -> "프로젝트 승인 신청"; case 10 -> "후원 내역 조회";
+            case 11 -> "회원가입"; case 12 -> "내 프로젝트 조회";
+            case 13 -> "프로젝트 승인 심사"; case 14 -> "펀딩 관리 조회";
+            case 15 -> "개인정보 조회"; case 16 -> "프로젝트 목록 조회";
+            case 17 -> "리워드 사진 조회"; case 18 -> "프로젝트 대표 사진 조회";
+            case 19 -> "개인정보 수정"; case 20 -> "좋아요 목록 조회";
+            case 21 -> "좋아요 취소"; case 22 -> "후원 취소";
+            case 23 -> "리뷰 조회"; case 24 -> "회원 목록 조회";
+            case 25 -> "회원 상태 변경"; case 26 -> "세션 확인";
+            case 27 -> "프로젝트 삭제 요청"; case 28 -> "삭제 처리 내역 조회";
+            case 29 -> "삭제 요청 목록 조회"; case 30 -> "프로젝트 삭제 심사";
+            default -> String.format("기타 요청(0x%04X)", t);
+        };
+    }
+
 }
